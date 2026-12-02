@@ -247,8 +247,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
   const [showRegistrationForm, setShowRegistrationForm] = useState(false);
-  const [regChildName, setRegChildName] = useState('');
-  const [regChildGrade, setRegChildGrade] = useState('');
+  const [regChildren, setRegChildren] = useState<{ name: string; grade: string }[]>([{ name: '', grade: '' }]);
+  const childNameInputRef = useRef<HTMLInputElement>(null);
 
   // All announcements page
   const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
@@ -356,11 +356,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
   useEffect(() => {
     if (announcementModalOpen) {
       setShowRegistrationForm(true);
+      // Focus on first child name input after a brief delay to ensure DOM is updated
+      setTimeout(() => childNameInputRef.current?.focus(), 100);
     } else {
       // Reset form when modal closes
       setShowRegistrationForm(false);
-      setRegChildName('');
-      setRegChildGrade('');
+      setRegChildren([{ name: '', grade: '' }]);
     }
   }, [announcementModalOpen]);
 
@@ -768,167 +769,222 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
       {visibleAnnouncements.length > 0 && (
         <section id="announcements" className="scroll-mt-20 bg-[#F8F9FA] pb-8 pt-16 lg:pb-12 lg:pt-20">
           <div className="mx-auto max-w-7xl px-5 sm:px-8">
-            {/* Header */}
-            <div className="mx-auto max-w-2xl text-center">
-              <SectionLabel>Announcements</SectionLabel>
-              <h2 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0D2840] sm:text-4xl lg:text-5xl">
-                Latest School Updates
-              </h2>
-              <p className="mt-4 text-slate-500">
-                Important notices and news from PCEA St Andrews Kindergarten.
-              </p>
+            {/* Header - Luma Design Principles */}
+            <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+              {/* Title Section */}
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-col gap-1 sm:gap-2">
+                  {/* Subtitle/Label */}
+                  <SectionLabel>Announcements</SectionLabel>
+                  
+                  {/* Main Title with Subtitle */}
+                  <div className="flex flex-col gap-1">
+                    <h2 className="text-3xl font-extrabold tracking-tight text-[#0D2840]">
+                      Latest School Updates
+                    </h2>
+                    <p className="text-sm font-normal text-slate-500">
+                      Nairobi
+                    </p>
+                  </div>
+                </div>
+              </div>
+              
+              {/* Action Button (Luma Style) */}
+              <button
+                onClick={() => setShowAllAnnouncements(true)}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#F7941D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#E8800A] transition-all hover:shadow-lg flex-shrink-0 self-start sm:self-center"
+              >
+                <span>View All</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
             </div>
 
-            {/* Announcement Carousel */}
-            <div
-              className="relative mt-12 px-6 sm:px-12"
-              aria-roledescription="carousel"
-              aria-label="School announcements"
-            >
-              {/* Prev / Next arrows */}
-              <button
-                type="button"
-                onClick={() => setAnnouncementSlideIndex((prev) => (prev - 1 + announcementTotalSlides) % announcementTotalSlides)}
-                className="absolute left-0 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-[#0D2840] shadow-md transition-all hover:bg-[#0D2840] hover:text-white"
-                aria-label="Previous announcements"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setAnnouncementSlideIndex((prev) => (prev + 1) % announcementTotalSlides)}
-                className="absolute right-0 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-[#0D2840] shadow-md transition-all hover:bg-[#0D2840] hover:text-white"
-                aria-label="Next announcements"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-
-              {/* Slide track */}
-              <div className="overflow-hidden rounded-2xl">
-                <div
-                  className="flex transition-transform duration-600 ease-in-out"
-                  style={{ transform: `translateX(-${announcementSlideIndex * 100}%)` }}
+            {/* Mobile Compact Row Layout (Luma Style) */}
+            <div className="sm:hidden mt-8 space-y-2">
+              {visibleAnnouncements.slice(0, 3).map((ann) => (
+                <button
+                  key={ann.id}
+                  onClick={() => { setSelectedAnnouncement(ann); setAnnouncementModalOpen(true); }}
+                  className="w-full flex gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-[#0D2840]/25 transition-all group cursor-pointer"
                 >
-                  {/* Each slide is a full-width page of announcement cards */}
-                  {Array.from({ length: announcementTotalSlides }).map((_, slideIdx) => {
-                    const slideAnnouncements = visibleAnnouncements.slice(
-                      slideIdx * announcementCardsPerView,
-                      slideIdx * announcementCardsPerView + announcementCardsPerView
-                    );
-                    return (
-                      <div
-                        key={slideIdx}
-                        className="grid w-full shrink-0 gap-5"
-                        style={{
-                          gridTemplateColumns: `repeat(${announcementCardsPerView}, minmax(0, 1fr))`,
-                        }}
-                        role="group"
-                        aria-roledescription="slide"
-                        aria-label={`Announcement page ${slideIdx + 1} of ${announcementTotalSlides}`}
-                      >
-                        {slideAnnouncements.map((ann) => {
-                          const { ref: posterRef, imageSrc: posterSrc, isLoading: posterLoading } = useLazyImage((ann as any).posterUrl || '', 0.1);
-                          return (
-                            <article
-                              key={ann.id}
-                              className="group relative flex flex-col rounded-3xl rounded-tr-[3rem] border border-slate-200 bg-white p-6 transition-all duration-300 hover:-translate-y-1 hover:border-[#0D2840]/25 hover:shadow-[0_20px_60px_-20px_rgba(13,40,64,0.25)] cursor-pointer"
-                              onClick={() => { setSelectedAnnouncement(ann); setAnnouncementModalOpen(true); }}
-                            >
-                              {/* Poster Image */}
-                              {(ann as any).posterUrl && (
-                                <div className="relative -m-6 mb-4 h-40 w-[calc(100%+48px)] overflow-hidden rounded-t-3xl rounded-tr-[3rem] bg-slate-100">
-                                  {posterLoading && !posterSrc && (
-                                    <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200" />
-                                  )}
-                                  <img 
-                                    ref={posterRef}
-                                    src={posterSrc || ''} 
-                                    alt={ann.title}
-                                    className={`h-full w-full object-cover group-hover:scale-105 transition-transform duration-300 ${posterSrc ? '' : 'invisible'}`}
-                                  />
-                                </div>
-                              )}
+                  {/* Thumbnail */}
+                  {(ann as any).posterUrl && (
+                    <div className="flex-shrink-0 w-16 h-16 rounded-lg overflow-hidden bg-slate-100">
+                      <img 
+                        src={(ann as any).posterUrl} 
+                        alt={ann.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </div>
+                  )}
+                  
+                  {/* Content */}
+                  <div className="flex-1 min-w-0 text-left">
+                    <h3 className="text-sm font-bold text-[#0D2840] group-hover:text-[#F7941D] line-clamp-2">
+                      {ann.title}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {new Date(ann.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                    </p>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <span className={`inline-flex text-[9px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                        (ann as any).price 
+                          ? 'bg-red-100 text-red-700' 
+                          : 'bg-green-100 text-green-700'
+                      }`}>
+                        {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
 
-                              {/* Posted on Date */}
-                              <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
-                                <Clock className="h-3 w-3" />
-                                {new Date(ann.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' })}
-                              </div>
+            {/* Two-Column Event Grid (Desktop) */}
+            <div className="hidden sm:block mt-12">
+              {/* Grid layout - 2 columns */}
+              <div className="grid grid-cols-2 gap-8 lg:gap-12">
+                {/* Left Column */}
+                <div className="space-y-6">
+                  {visibleAnnouncements
+                    .filter((_, idx) => idx % 2 === 0)
+                    .map((ann) => {
+                      const timeStr = new Date(ann.date).toLocaleDateString('en-GB', {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric'
+                      });
 
-                              {/* Title */}
-                              <h3 className="mt-1 text-lg font-extrabold text-[#0D2840] group-hover:text-[#F7941D]">{ann.title}</h3>
+                      return (
+                        <button
+                          key={ann.id}
+                          onClick={() => { setSelectedAnnouncement(ann); setAnnouncementModalOpen(true); }}
+                          className="group w-full text-left flex flex-col rounded-2xl border border-slate-200 bg-white hover:border-[#F7941D]/40 hover:shadow-lg transition-all duration-300 overflow-hidden"
+                        >
+                          {/* Image */}
+                          {(ann as any).posterUrl && (
+                            <div className="relative h-32 w-full overflow-hidden bg-slate-100">
+                              <img 
+                                src={(ann as any).posterUrl} 
+                                alt={ann.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            </div>
+                          )}
 
-                              {/* Description - 2 lines max */}
-                              <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-600 line-clamp-2">{ann.body}</p>
+                          {/* Content */}
+                          <div className="flex flex-col p-5 sm:p-6">
+                            {/* Date badge */}
+                            <div className="inline-flex w-fit items-center gap-2 rounded-full bg-[#F7941D]/10 px-3 py-1 mb-3">
+                              <Clock className="h-3.5 w-3.5 text-[#F7941D]" />
+                              <span className="text-xs font-bold text-[#F7941D]">{timeStr}</span>
+                            </div>
 
-                              {/* Price badge */}
-                              <div className="mt-4 flex flex-wrap gap-2">
-                                <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wide ${
-                                  (ann as any).price 
-                                    ? 'bg-red-100 text-red-700' 
-                                    : 'bg-green-100 text-green-700'
-                                }`}>
-                                  <DollarSign className="h-3 w-3" />
-                                  {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
-                                </span>
-                              </div>
+                            {/* Title */}
+                            <h3 className="text-lg font-bold text-[#0D2840] group-hover:text-[#F7941D] transition-colors line-clamp-2 mb-2">
+                              {ann.title}
+                            </h3>
 
-                              {/* Contact info footer */}
-                              <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4 transition-colors group-hover:border-slate-300">
-                                <div className="flex items-center gap-2.5">
-                                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D2840] text-xs font-bold text-white">
-                                    <Phone className="h-3.5 w-3.5" />
-                                  </span>
-                                  <div className="min-w-0">
-                                    <span className="block text-xs font-bold text-[#0D2840]">Contact</span>
-                                    <span className="block text-[10px] text-slate-400">+254 712 345 678</span>
-                                  </div>
-                                </div>
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); setSelectedAnnouncement(ann); setAnnouncementModalOpen(true); }}
-                                  className="rounded-lg bg-[#25D366] px-3 py-1.5 text-[10px] font-bold text-white hover:bg-[#1FAF4D] transition-colors"
-                                >
-                                  Register
-                                </button>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
+                            {/* Description */}
+                            <p className="text-sm text-slate-600 line-clamp-2 mb-4">
+                              {ann.body}
+                            </p>
+
+                            {/* Price badge and footer */}
+                            <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+                              <span className={`inline-flex text-[10px] font-bold uppercase px-2.5 py-1 rounded-full ${
+                                (ann as any).price 
+                                  ? 'bg-red-100 text-red-700' 
+                                  : 'bg-green-100 text-green-700'
+                              }`}>
+                                {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
+                              </span>
+                              <span className="text-xs font-semibold text-slate-400 group-hover:text-[#F7941D]">
+                                Learn more →
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+
+                {/* Right Column */}
+                <div className="space-y-6">
+                  {visibleAnnouncements
+                    .filter((_, idx) => idx % 2 === 1)
+                    .map((ann) => {
+                      const timeStr = new Date(ann.date).toLocaleDateString('en-GB', {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric'
+                      });
+
+                      return (
+                        <button
+                          key={ann.id}
+                          onClick={() => { setSelectedAnnouncement(ann); setAnnouncementModalOpen(true); }}
+                          className="group w-full text-left flex flex-col rounded-2xl border border-slate-200 bg-white hover:border-[#F7941D]/40 hover:shadow-lg transition-all duration-300 overflow-hidden"
+                        >
+                          {/* Image */}
+                          {(ann as any).posterUrl && (
+                            <div className="relative h-32 w-full overflow-hidden bg-slate-100">
+                              <img 
+                                src={(ann as any).posterUrl} 
+                                alt={ann.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            </div>
+                          )}
+
+                          {/* Content */}
+                          <div className="flex flex-col p-5 sm:p-6">
+                            {/* Date badge */}
+                            <div className="inline-flex w-fit items-center gap-2 rounded-full bg-[#F7941D]/10 px-3 py-1 mb-3">
+                              <Clock className="h-3.5 w-3.5 text-[#F7941D]" />
+                              <span className="text-xs font-bold text-[#F7941D]">{timeStr}</span>
+                            </div>
+
+                            {/* Title */}
+                            <h3 className="text-lg font-bold text-[#0D2840] group-hover:text-[#F7941D] transition-colors line-clamp-2 mb-2">
+                              {ann.title}
+                            </h3>
+
+                            {/* Description */}
+                            <p className="text-sm text-slate-600 line-clamp-2 mb-4">
+                              {ann.body}
+                            </p>
+
+                            {/* Price badge and footer */}
+                            <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+                              <span className={`inline-flex text-[10px] font-bold uppercase px-2.5 py-1 rounded-full ${
+                                (ann as any).price 
+                                  ? 'bg-red-100 text-red-700' 
+                                  : 'bg-green-100 text-green-700'
+                              }`}>
+                                {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
+                              </span>
+                              <span className="text-xs font-semibold text-slate-400 group-hover:text-[#F7941D]">
+                                Learn more →
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
                 </div>
               </div>
 
-              {/* Slide indicator dots */}
-              {announcementTotalSlides > 1 && (
-                <div className="mt-8 hidden sm:flex items-center justify-center gap-2">
-                  {Array.from({ length: announcementTotalSlides }).map((_, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => setAnnouncementSlideIndex(i)}
-                      className={`h-2 rounded-full transition-all duration-300 ${
-                        i === announcementSlideIndex
-                          ? 'w-8 bg-[#0D2840]'
-                          : 'w-2 bg-slate-300 hover:bg-slate-400'
-                      }`}
-                      aria-label={`Go to announcement page ${i + 1}`}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* See More Button */}
-            <div className="mt-8 flex items-center justify-center gap-4">
-              <button 
-                onClick={() => setShowAllAnnouncements(true)}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#F7941D] px-6 py-3 text-sm font-bold text-white shadow-lg hover:bg-[#E8800A] transition-all hover:shadow-xl hover:-translate-y-0.5"
-              >
-                See All Updates
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              {/* See All link at the end */}
+              <div className="mt-12 flex items-center justify-center gap-4">
+                <button 
+                  onClick={() => setShowAllAnnouncements(true)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#F7941D] px-6 py-3 text-sm font-bold text-white shadow-lg hover:bg-[#E8800A] transition-all hover:shadow-xl hover:-translate-y-0.5"
+                >
+                  See All Updates
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -1009,53 +1065,93 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
                 </button>
               </div>
             ) : (
-              <div className="mt-6 space-y-4">
-                <h3 className="text-lg font-extrabold text-[#0D2840]">Register for Event</h3>
-                <div>
-                  <label className="block text-sm font-semibold text-[#0D2840] mb-2">Child's Full Name</label>
-                  <input
-                    type="text"
-                    value={regChildName}
-                    onChange={(e) => setRegChildName(e.target.value)}
-                    className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F7941D]"
-                    placeholder="e.g. John Doe"
-                  />
+              <div className="mt-6 space-y-4 max-h-[55vh] overflow-y-auto">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-extrabold text-[#0D2840]">Register for Event</h3>
+                  <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-2 py-1 rounded">
+                    {regChildren.length} {regChildren.length === 1 ? 'child' : 'children'}
+                  </span>
                 </div>
-                <div>
-                  <label className="block text-sm font-semibold text-[#0D2840] mb-2">Grade</label>
-                  <select
-                    value={regChildGrade}
-                    onChange={(e) => setRegChildGrade(e.target.value)}
-                    className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F7941D]"
-                  >
-                    <option value="">Select Grade</option>
-                    <option value="Playgroup">Playgroup</option>
-                    <option value="PP1">PP1</option>
-                    <option value="PP2">PP2</option>
-                    <option value="Grade 1">Grade 1</option>
-                    <option value="Grade 2">Grade 2</option>
-                  </select>
+
+                {/* Children List */}
+                <div className="space-y-4 py-2">
+                  {regChildren.map((child, idx) => (
+                    <div key={idx} className="p-4 border border-slate-200 rounded-lg space-y-3 relative">
+                      {regChildren.length > 1 && (
+                        <button
+                          onClick={() => setRegChildren(regChildren.filter((_, i) => i !== idx))}
+                          className="absolute top-2 right-2 text-red-500 hover:text-red-700 font-bold text-sm"
+                        >
+                          ✕
+                        </button>
+                      )}
+                      <div>
+                        <label className="block text-sm font-semibold text-[#0D2840] mb-2">
+                          Child {idx + 1}'s Full Name
+                        </label>
+                        <input
+                          ref={idx === 0 ? childNameInputRef : null}
+                          type="text"
+                          value={child.name}
+                          onChange={(e) => {
+                            const updated = [...regChildren];
+                            updated[idx].name = e.target.value;
+                            setRegChildren(updated);
+                          }}
+                          className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F7941D]"
+                          placeholder="e.g. John Doe"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-[#0D2840] mb-2">Grade</label>
+                        <select
+                          value={child.grade}
+                          onChange={(e) => {
+                            const updated = [...regChildren];
+                            updated[idx].grade = e.target.value;
+                            setRegChildren(updated);
+                          }}
+                          className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F7941D]"
+                        >
+                          <option value="">Select Grade</option>
+                          <option value="Playgroup">Playgroup</option>
+                          <option value="PP1">PP1</option>
+                          <option value="PP2">PP2</option>
+                          <option value="Grade 1">Grade 1</option>
+                          <option value="Grade 2">Grade 2</option>
+                        </select>
+                      </div>
+                    </div>
+                  ))}
                 </div>
+
+                {/* Add More Child Button */}
+                <button
+                  onClick={() => setRegChildren([...regChildren, { name: '', grade: '' }])}
+                  className="w-full py-2.5 text-sm font-semibold text-[#0D2840] border-2 border-dashed border-[#0D2840] rounded-lg hover:bg-slate-50 transition-colors"
+                >
+                  + Add Another Child
+                </button>
+
+                {/* Action Buttons */}
                 <div className="flex gap-3">
                   <button 
                     onClick={() => {
                       setShowRegistrationForm(false);
-                      setRegChildName('');
-                      setRegChildGrade('');
+                      setRegChildren([{ name: '', grade: '' }]);
                     }}
                     className="flex-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 transition-colors"
                   >
                     Back
                   </button>
                   <a
-                    href={`https://wa.me/254712345678?text=I%20would%20like%20to%20register%20for%20the%20${encodeURIComponent(selectedAnnouncement?.title || 'event')}%20event.%0A%0AChild%20Name:%20${encodeURIComponent(regChildName || 'Not provided')}%0AGrade:%20${encodeURIComponent(regChildGrade || 'Not provided')}`}
+                    href={`https://wa.me/254712345678?text=I%20would%20like%20to%20register%20for%20the%20${encodeURIComponent(selectedAnnouncement?.title || 'event')}%20event.%0A%0A${encodeURIComponent(regChildren.map((c, i) => `Child ${i + 1}: ${c.name || 'Not provided'} (${c.grade || 'Grade not selected'})`).join('%0A'))}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => {
                       setAnnouncementModalOpen(false);
                       setShowRegistrationForm(false);
-                      setRegChildName('');
-                      setRegChildGrade('');
+                      setRegChildren([{ name: '', grade: '' }]);
                     }}
                     className="flex-1 rounded-lg bg-[#25D366] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#1FAF4D] transition-colors shadow-md flex items-center justify-center gap-2"
                   >
@@ -1071,18 +1167,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
 
       {/* ───────────── All Announcements Page ───────────── */}
       {showAllAnnouncements && (
-        <div className="fixed inset-0 z-40 overflow-y-auto bg-white">
-          {/* Header */}
-          <div className="sticky top-0 bg-white border-b border-slate-200 px-5 sm:px-8 py-6 sm:py-8">
-            <div className="mx-auto max-w-7xl">
+        <div 
+          className="fixed inset-0 z-40 overflow-y-auto bg-white pt-20 sm:pt-24"
+        >
+          {/* Sticky Header */}
+          <div className="sticky top-0 z-50 bg-white border-b border-slate-200 px-5 sm:px-8 py-6 sm:py-8 shadow-sm">
+            <div className="mx-auto max-w-4xl">
               <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-sm font-bold uppercase tracking-[0.2em] text-[#F7941D]">All Updates</span>
-                  <h1 className="mt-2 text-3xl sm:text-4xl font-extrabold text-[#0D2840]">School Updates & Announcements</h1>
+                <div className="flex items-center gap-4">
+                  <button 
+                    onClick={() => setShowAllAnnouncements(false)}
+                    className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
+                    title="Back"
+                  >
+                    <ChevronLeft className="h-6 w-6 text-slate-600" />
+                  </button>
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-[0.3em] text-[#F7941D]">Timeline</span>
+                    <h1 className="mt-2 text-3xl sm:text-4xl font-extrabold text-[#0D2840]">School Updates</h1>
+                  </div>
                 </div>
                 <button 
                   onClick={() => setShowAllAnnouncements(false)}
                   className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
+                  title="Close"
                 >
                   <CloseIcon className="h-6 w-6 text-slate-600" />
                 </button>
@@ -1090,57 +1198,109 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
             </div>
           </div>
 
-          {/* All Updates List */}
-          <div className="mx-auto max-w-7xl px-5 sm:px-8 py-10 sm:py-12">
-            <div className="space-y-6">
-              {visibleAnnouncements.map((ann) => (
-                <div 
-                  key={ann.id}
-                  className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-6 shadow-md transition-all hover:shadow-lg hover:-translate-y-1"
-                  onClick={() => { setSelectedAnnouncement(ann); setShowAllAnnouncements(false); setAnnouncementModalOpen(true); }}
-                >
-                  <div className="flex flex-col sm:flex-row gap-6">
-                    {/* Image */}
-                    {(ann as any).posterUrl && (
-                      <img 
-                        src={(ann as any).posterUrl} 
-                        alt={ann.title}
-                        className="h-32 w-full sm:w-40 rounded-lg object-cover flex-shrink-0"
-                      />
-                    )}
+          {/* Timeline Content with Text Morphism Cards */}
+          <div className="mx-auto max-w-4xl px-5 sm:px-8 py-8 sm:py-12">
+            <div className="space-y-8">
+              {/* Group announcements by date */}
+              {Object.entries(
+                visibleAnnouncements.reduce((acc, ann) => {
+                  const dateKey = ann.date;
+                  if (!acc[dateKey]) acc[dateKey] = [];
+                  acc[dateKey].push(ann);
+                  return acc;
+                }, {} as Record<string, typeof visibleAnnouncements>)
+              )
+                .sort(([dateA], [dateB]) => dateB.localeCompare(dateA)) // Sort dates descending (newest first)
+                .map(([dateKey, anns]) => {
+                  const dateObj = new Date(dateKey);
+                  const today = new Date();
+                  const isToday = dateObj.toDateString() === today.toDateString();
+                  const isTomorrow = dateObj.toDateString() === new Date(today.getTime() + 86400000).toDateString();
+                  
+                  let dateLabel: string;
+                  if (isToday) dateLabel = 'Today';
+                  else if (isTomorrow) dateLabel = 'Tomorrow';
+                  else dateLabel = dateObj.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+                  
+                  const dayName = dateObj.toLocaleDateString('en-GB', { weekday: 'long' });
 
-                    {/* Content */}
-                    <div className="flex-1">
-                      {ann.pinned && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FFAE00] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#0D2840] mb-2">
-                          <Pin className="h-3 w-3" /> Pinned
-                        </span>
-                      )}
-                      
-                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-500">
-                        <Clock className="h-4 w-4" />
-                        {new Date(ann.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                  return (
+                    <div key={dateKey}>
+                      {/* Date Header */}
+                      <div className="mb-4 flex items-baseline gap-3">
+                        <div className="flex flex-col">
+                          <span className="text-lg font-black text-[#0D2840]">{dateLabel}</span>
+                          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{dayName}</span>
+                        </div>
+                        {/* Timeline dot */}
+                        <div className="h-3 w-3 rounded-full bg-[#F7941D] shadow-lg shadow-[#F7941D]/50" />
                       </div>
 
-                      <h3 className="mt-2 text-lg sm:text-xl font-extrabold text-[#0D2840] group-hover:text-[#F7941D]">{ann.title}</h3>
-                      
-                      <p className="mt-2 text-sm leading-relaxed text-slate-600">{ann.body}</p>
+                      {/* Announcements for this date */}
+                      <div className="space-y-3 ml-6 border-l-2 border-slate-300 pl-6">
+                        {anns.map((ann) => (
+                          <button
+                            key={ann.id}
+                            onClick={() => {
+                              setSelectedAnnouncement(ann);
+                              setShowAllAnnouncements(false);
+                              setAnnouncementModalOpen(true);
+                            }}
+                            className="group w-full text-left bg-white hover:bg-slate-50 border border-slate-200 hover:border-[#F7941D]/30 hover:shadow-lg rounded-2xl p-5 sm:p-6 transition-all duration-300 hover:-translate-y-1"
+                          >
+                            <div className="flex flex-col sm:flex-row gap-4 sm:gap-5">
+                              {/* Image */}
+                              {(ann as any).posterUrl && (
+                                <img 
+                                  src={(ann as any).posterUrl} 
+                                  alt={ann.title}
+                                  className="h-24 w-full sm:h-28 sm:w-32 rounded-lg object-cover flex-shrink-0 shadow-md"
+                                />
+                              )}
 
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wide ${
-                          (ann as any).price 
-                            ? 'bg-red-100 text-red-700' 
-                            : 'bg-green-100 text-green-700'
-                        }`}>
-                          <DollarSign className="h-3 w-3" />
-                          {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
-                        </span>
+                              {/* Content */}
+                              <div className="flex-1 min-w-0">
+                                {ann.pinned && (
+                                  <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FFAE00] px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-[#0D2840] mb-2 shadow-md">
+                                    <Pin className="h-3 w-3" /> Pinned
+                                  </div>
+                                )}
+                                
+                                <h3 className="text-base sm:text-lg font-black text-[#0D2840] group-hover:text-[#F7941D] transition-colors line-clamp-2">
+                                  {ann.title}
+                                </h3>
+                                
+                                <p className="mt-1.5 text-sm text-slate-600 line-clamp-2 leading-relaxed">
+                                  {ann.body}
+                                </p>
+
+                                {/* Meta */}
+                                <div className="mt-3 flex flex-wrap items-center gap-3">
+                                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-md ${
+                                    (ann as any).price 
+                                      ? 'bg-red-500/90 text-white' 
+                                      : 'bg-[#1FAF4D]/90 text-white'
+                                  }`}>
+                                    <DollarSign className="h-3 w-3" />
+                                    {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
                       </div>
                     </div>
-                  </div>
-                </div>
-              ))}
+                  );
+                })}
             </div>
+
+            {/* Empty State */}
+            {visibleAnnouncements.length === 0 && (
+              <div className="py-20 text-center">
+                <p className="text-white/60 text-lg">No updates at the moment.</p>
+              </div>
+            )}
           </div>
         </div>
       )}
