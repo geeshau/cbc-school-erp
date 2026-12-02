@@ -45,6 +45,8 @@ export interface Announcement {
   date: string; // YYYY-MM-DD
   pinned: boolean;
   visible: boolean;
+  posterUrl?: string;
+  price?: number; // Price in KES, or undefined for free events
 }
 
 export interface DownloadResource {

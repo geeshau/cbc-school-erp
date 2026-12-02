@@ -128,10 +128,10 @@ export default function App() {
       { id: '6', title: 'Kindergarten Computer Lab', url: 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=800&q=80', category: 'Facilities' }
     ],
     announcements: [
-      { id: 'ann-1', title: 'Term 1 2026 Begins 6th January', body: 'All learners are expected to report to school on Monday 6th January 2026 by 7:30 AM. New parents should bring completed admission forms and medical records.', date: '2026-01-02', pinned: true, visible: true },
-      { id: 'ann-2', title: 'Open Day — Saturday 18th January', body: 'Parents and guardians are warmly invited to our Term 1 Open Day. Tour the classrooms, meet teachers, and see what makes PCEA St Andrews special. 9 AM – 12 PM.', date: '2026-01-10', pinned: true, visible: true },
-      { id: 'ann-3', title: 'Swimming Lessons Resume', body: 'Weekly swimming lessons for PP1 and above resume on Wednesday 15th January. Please ensure your child has a labelled swimming costume and towel.', date: '2026-01-08', pinned: false, visible: true },
-      { id: 'ann-4', title: 'Hot Lunch Menu Updated', body: 'The new Term 1 hot lunch menu is now available. We have added more fruit options and a vegetarian alternative every Thursday. Check the Downloads section for the full menu.', date: '2026-01-05', pinned: false, visible: true },
+      { id: 'ann-1', title: 'Term 1 2026 Begins 6th January', body: 'All learners are expected to report to school on Monday 6th January 2026 by 7:30 AM. New parents should bring completed admission forms and medical records.', date: '2026-01-02', pinned: true, visible: true, posterUrl: 'https://images.unsplash.com/photo-1588072432836-e10032774350?w=400&h=250&fit=crop', price: 15000 },
+      { id: 'ann-2', title: 'Open Day — Saturday 18th January', body: 'Parents and guardians are warmly invited to our Term 1 Open Day. Tour the classrooms, meet teachers, and see what makes PCEA St Andrews special. 9 AM – 12 PM.', date: '2026-01-10', pinned: true, visible: true, posterUrl: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=400&h=250&fit=crop' },
+      { id: 'ann-3', title: 'Swimming Lessons Resume', body: 'Weekly swimming lessons for PP1 and above resume on Wednesday 15th January. Please ensure your child has a labelled swimming costume and towel.', date: '2026-01-08', pinned: false, visible: true, posterUrl: 'https://images.unsplash.com/photo-1576610616656-d3aa5d1f4534?w=400&h=250&fit=crop', price: 5000 },
+      { id: 'ann-4', title: 'Hot Lunch Menu Updated', body: 'The new Term 1 hot lunch menu is now available. We have added more fruit options and a vegetarian alternative every Thursday. Check the Downloads section for the full menu.', date: '2026-01-05', pinned: false, visible: true, posterUrl: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=400&h=250&fit=crop' },
     ],
     feedbackComments: [
       { id: 'fb-1', text: 'My daughter has blossomed since joining St Andrews. The teachers are incredibly patient and truly know each child by name. The CBC approach makes learning feel like play!', role: 'Parent — PP2', date: 'Oct 2026', rating: 5, visible: true },
@@ -139,13 +139,12 @@ export default function App() {
       { id: 'fb-3', text: 'The Montessori-inspired activities are fantastic. My son comes home excited to tell us what he learned. The spiritual growth focus aligns perfectly with our family values.', role: 'Parent — Grade 1', date: 'Nov 2026', rating: 5, visible: true },
       { id: 'fb-4', text: 'Clean, safe, and well-organized campus. The outdoor play area is wonderful and the children get a great balance of structured learning and free play time.', role: 'Parent — PP1', date: 'Aug 2026', rating: 4, visible: true },
       { id: 'fb-5', text: 'The school events and parent days are beautifully organized. You can see how much effort the staff puts into making every child feel special and celebrated.', role: 'Parent — Grade 2', date: 'Oct 2026', rating: 5, visible: true },
-      { id: 'fb-6', text: 'Transferring here was the best decision. The smaller class sizes mean my child gets individual attention. The report cards are detailed and show real progress tracking.', role: 'Parent — Grade 3', date: 'Nov 2026', rating: 5, visible: true },
     ],
     downloadResources: [
       {
         id: 'res-1',
         title: '2026 Admission Application Form',
-        description: 'Official application form for new learner admissions (Playgroup – Grade 3).',
+        description: 'Official application form for new learner admissions (Playgroup – Grade 2).',
         category: 'Admissions',
         fileName: 'admission-application-form-2026.pdf',
         fileType: 'PDF',

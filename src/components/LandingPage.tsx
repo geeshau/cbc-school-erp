@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Users,
   ShieldCheck,
@@ -33,8 +33,45 @@ import {
   Megaphone,
   Pin,
   Calendar,
+  Share2,
+  DollarSign,
+  Clock,
+  MapPin as MapPinIcon,
+  X as CloseIcon,
 } from 'lucide-react';
 import { WebsiteContent, FeedbackComment, DownloadResource, Announcement } from './WebsiteContentManager';
+
+// Custom hook for lazy loading images
+const useLazyImage = (src: string, threshold = 0.1) => {
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const ref = useRef<HTMLImageElement>(null);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setImageSrc(src);
+          setIsLoading(false);
+          observer.unobserve(entry.target);
+        }
+      },
+      { threshold }
+    );
+
+    if (ref.current) {
+      observer.observe(ref.current);
+    }
+
+    return () => {
+      if (ref.current) {
+        observer.unobserve(ref.current);
+      }
+    };
+  }, [src, threshold]);
+
+  return { ref, imageSrc, isLoading };
+};
 
 interface LandingPageProps {
   content?: WebsiteContent;
@@ -53,7 +90,7 @@ const NAV_LINKS = [
 ];
 
 const HERO_FACTS = [
-  { value: 'PG – G3', label: 'Playgroup to Grade 3' },
+  { value: 'PG – G2', label: 'Playgroup to Grade 2' },
   { value: 'CBC', label: 'Competency-based curriculum' },
   { value: 'Nairobi', label: 'Church Road, St Andrews' },
 ];
@@ -63,16 +100,19 @@ const REASONS = [
     icon: Users,
     title: 'Caring Educators',
     text: 'Attentive early-years teachers who know every child by name and support them at their own pace.',
+    image: 'https://images.unsplash.com/photo-1569163139394-de4798aa62b3?w=500&h=300&fit=crop',
   },
   {
     icon: ShieldCheck,
     title: 'Safe Campus',
     text: 'Secure, child-friendly spaces within the serene St Andrews compound — peace of mind for every parent.',
+    image: 'https://images.unsplash.com/photo-1427504494785-cdff21e18f73?w=500&h=300&fit=crop',
   },
   {
     icon: BookOpen,
     title: 'CBC-Aligned Learning',
     text: 'Strong foundations in literacy, numeracy and creativity through play-based, Montessori-inspired learning.',
+    image: 'https://images.unsplash.com/photo-1564622506889-d8a65ad51b1f?w=500&h=300&fit=crop',
   },
 ];
 
@@ -203,6 +243,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
         { id: '3', title: 'Creative Arts & Crafts', url: 'https://images.unsplash.com/photo-1503676260728-1c00da094a0b?auto=format&fit=crop&w=800&q=80', category: 'Talents' },
       ];
 
+  // Announcement modal
+  const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
+  const [showRegistrationForm, setShowRegistrationForm] = useState(false);
+  const [regChildName, setRegChildName] = useState('');
+  const [regChildGrade, setRegChildGrade] = useState('');
+
+  // All announcements page
+  const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
+
+
   // Report request form
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [childName, setChildName] = useState('');
@@ -279,7 +330,39 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
     setSlideIndex((prev) => Math.min(prev, totalSlides - 1));
   }, [totalSlides]);
 
+  // Announcement carousel state
+  const [announcementSlideIndex, setAnnouncementSlideIndex] = useState(0);
+  const [announcementCardsPerView, setAnnouncementCardsPerView] = useState(3);
 
+  // Responsive announcement cards-per-view
+  useEffect(() => {
+    const update = () => {
+      const w = window.innerWidth;
+      setAnnouncementCardsPerView(w < 640 ? 1 : w < 1024 ? 2 : 3);
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+
+  const announcementTotalSlides = Math.max(1, Math.ceil(visibleAnnouncements.length / announcementCardsPerView));
+
+  // Clamp announcement slide index when cards or cardsPerView change
+  useEffect(() => {
+    setAnnouncementSlideIndex((prev) => Math.min(prev, announcementTotalSlides - 1));
+  }, [announcementTotalSlides]);
+
+  // Show registration form immediately when announcement modal opens
+  useEffect(() => {
+    if (announcementModalOpen) {
+      setShowRegistrationForm(true);
+    } else {
+      // Reset form when modal closes
+      setShowRegistrationForm(false);
+      setRegChildName('');
+      setRegChildGrade('');
+    }
+  }, [announcementModalOpen]);
 
   // Feedback submission form
   const [feedbackFormOpen, setFeedbackFormOpen] = useState(false);
@@ -681,43 +764,385 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
         </svg>
       </div>
 
-      {/* ───────────── Announcements Section ───────────── */}
+      {/* ───────────── Announcements Carousel Section ───────────── */}
       {visibleAnnouncements.length > 0 && (
-        <section id="announcements" className="scroll-mt-20 bg-[#F8F9FA] pb-6 pt-14 lg:pb-10 lg:pt-18">
+        <section id="announcements" className="scroll-mt-20 bg-[#F8F9FA] pb-8 pt-16 lg:pb-12 lg:pt-20">
           <div className="mx-auto max-w-7xl px-5 sm:px-8">
+            {/* Header */}
             <div className="mx-auto max-w-2xl text-center">
               <SectionLabel>Announcements</SectionLabel>
-              <h2 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0D2840] sm:text-4xl">
+              <h2 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0D2840] sm:text-4xl lg:text-5xl">
                 Latest School Updates
               </h2>
-              <p className="mt-3 text-slate-500">Important notices and news from PCEA St Andrews Kindergarten.</p>
+              <p className="mt-4 text-slate-500">
+                Important notices and news from PCEA St Andrews Kindergarten.
+              </p>
             </div>
 
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleAnnouncements.map((ann) => (
-                <article
-                  key={ann.id}
-                  className="group relative flex flex-col rounded-2xl border border-slate-200/80 bg-white p-6 shadow-[0_8px_30px_-18px_rgba(13,40,64,0.18)] transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
+            {/* Announcement Carousel */}
+            <div
+              className="relative mt-12 px-6 sm:px-12"
+              aria-roledescription="carousel"
+              aria-label="School announcements"
+            >
+              {/* Prev / Next arrows */}
+              <button
+                type="button"
+                onClick={() => setAnnouncementSlideIndex((prev) => (prev - 1 + announcementTotalSlides) % announcementTotalSlides)}
+                className="absolute left-0 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-[#0D2840] shadow-md transition-all hover:bg-[#0D2840] hover:text-white"
+                aria-label="Previous announcements"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnnouncementSlideIndex((prev) => (prev + 1) % announcementTotalSlides)}
+                className="absolute right-0 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-[#0D2840] shadow-md transition-all hover:bg-[#0D2840] hover:text-white"
+                aria-label="Next announcements"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+
+              {/* Slide track */}
+              <div className="overflow-hidden rounded-2xl">
+                <div
+                  className="flex transition-transform duration-600 ease-in-out"
+                  style={{ transform: `translateX(-${announcementSlideIndex * 100}%)` }}
                 >
-                  {ann.pinned && (
-                    <span className="absolute -top-2.5 right-4 flex items-center gap-1 rounded-full bg-[#FFAE00] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#0D2840] shadow">
-                      <Pin className="h-3 w-3" /> Pinned
-                    </span>
-                  )}
-                  <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-400">
-                    <Calendar className="h-3.5 w-3.5" />
-                    {new Date(ann.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                  </div>
-                  <h3 className="mt-2.5 text-lg font-extrabold leading-snug text-[#0D2840] group-hover:text-[#F7941D] transition-colors">
-                    {ann.title}
-                  </h3>
-                  <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-500">{ann.body}</p>
-                  <div className="mt-4 h-1 w-12 rounded-full bg-gradient-to-r from-[#F7941D] to-[#FFAE00] opacity-60" />
-                </article>
-              ))}
+                  {/* Each slide is a full-width page of announcement cards */}
+                  {Array.from({ length: announcementTotalSlides }).map((_, slideIdx) => {
+                    const slideAnnouncements = visibleAnnouncements.slice(
+                      slideIdx * announcementCardsPerView,
+                      slideIdx * announcementCardsPerView + announcementCardsPerView
+                    );
+                    return (
+                      <div
+                        key={slideIdx}
+                        className="grid w-full shrink-0 gap-5"
+                        style={{
+                          gridTemplateColumns: `repeat(${announcementCardsPerView}, minmax(0, 1fr))`,
+                        }}
+                        role="group"
+                        aria-roledescription="slide"
+                        aria-label={`Announcement page ${slideIdx + 1} of ${announcementTotalSlides}`}
+                      >
+                        {slideAnnouncements.map((ann) => {
+                          const { ref: posterRef, imageSrc: posterSrc, isLoading: posterLoading } = useLazyImage((ann as any).posterUrl || '', 0.1);
+                          return (
+                            <article
+                              key={ann.id}
+                              className="group relative flex flex-col rounded-3xl rounded-tr-[3rem] border border-slate-200 bg-white p-6 transition-all duration-300 hover:-translate-y-1 hover:border-[#0D2840]/25 hover:shadow-[0_20px_60px_-20px_rgba(13,40,64,0.25)] cursor-pointer"
+                              onClick={() => { setSelectedAnnouncement(ann); setAnnouncementModalOpen(true); }}
+                            >
+                              {/* Poster Image */}
+                              {(ann as any).posterUrl && (
+                                <div className="relative -m-6 mb-4 h-40 w-[calc(100%+48px)] overflow-hidden rounded-t-3xl rounded-tr-[3rem] bg-slate-100">
+                                  {posterLoading && !posterSrc && (
+                                    <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200" />
+                                  )}
+                                  <img 
+                                    ref={posterRef}
+                                    src={posterSrc || ''} 
+                                    alt={ann.title}
+                                    className={`h-full w-full object-cover group-hover:scale-105 transition-transform duration-300 ${posterSrc ? '' : 'invisible'}`}
+                                  />
+                                </div>
+                              )}
+
+                              {/* Posted on Date */}
+                              <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
+                                <Clock className="h-3 w-3" />
+                                {new Date(ann.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' })}
+                              </div>
+
+                              {/* Title */}
+                              <h3 className="mt-1 text-lg font-extrabold text-[#0D2840] group-hover:text-[#F7941D]">{ann.title}</h3>
+
+                              {/* Description - 2 lines max */}
+                              <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-600 line-clamp-2">{ann.body}</p>
+
+                              {/* Price badge */}
+                              <div className="mt-4 flex flex-wrap gap-2">
+                                <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                                  (ann as any).price 
+                                    ? 'bg-red-100 text-red-700' 
+                                    : 'bg-green-100 text-green-700'
+                                }`}>
+                                  <DollarSign className="h-3 w-3" />
+                                  {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
+                                </span>
+                              </div>
+
+                              {/* Contact info footer */}
+                              <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4 transition-colors group-hover:border-slate-300">
+                                <div className="flex items-center gap-2.5">
+                                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D2840] text-xs font-bold text-white">
+                                    <Phone className="h-3.5 w-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <span className="block text-xs font-bold text-[#0D2840]">Contact</span>
+                                    <span className="block text-[10px] text-slate-400">+254 712 345 678</span>
+                                  </div>
+                                </div>
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); setSelectedAnnouncement(ann); setAnnouncementModalOpen(true); }}
+                                  className="rounded-lg bg-[#25D366] px-3 py-1.5 text-[10px] font-bold text-white hover:bg-[#1FAF4D] transition-colors"
+                                >
+                                  Register
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Slide indicator dots */}
+              {announcementTotalSlides > 1 && (
+                <div className="mt-8 hidden sm:flex items-center justify-center gap-2">
+                  {Array.from({ length: announcementTotalSlides }).map((_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setAnnouncementSlideIndex(i)}
+                      className={`h-2 rounded-full transition-all duration-300 ${
+                        i === announcementSlideIndex
+                          ? 'w-8 bg-[#0D2840]'
+                          : 'w-2 bg-slate-300 hover:bg-slate-400'
+                      }`}
+                      aria-label={`Go to announcement page ${i + 1}`}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* See More Button */}
+            <div className="mt-8 flex items-center justify-center gap-4">
+              <button 
+                onClick={() => setShowAllAnnouncements(true)}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#F7941D] px-6 py-3 text-sm font-bold text-white shadow-lg hover:bg-[#E8800A] transition-all hover:shadow-xl hover:-translate-y-0.5"
+              >
+                See All Updates
+                <ArrowRight className="h-4 w-4" />
+              </button>
             </div>
           </div>
         </section>
+      )}
+
+      {/* ───────────── Announcement Detail Modal ───────────── */}
+      {announcementModalOpen && selectedAnnouncement && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto" onClick={() => setAnnouncementModalOpen(false)}>
+          <div 
+            className="relative w-full max-w-2xl rounded-2xl bg-white p-8 shadow-2xl my-auto" 
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Close Button */}
+            <button 
+              onClick={() => setAnnouncementModalOpen(false)}
+              className="absolute right-4 top-4 p-1 hover:bg-slate-100 rounded-lg transition-colors"
+            >
+              <CloseIcon className="h-6 w-6 text-slate-600" />
+            </button>
+
+            {/* Poster Image */}
+            {(selectedAnnouncement as any).posterUrl && (
+              <img 
+                src={(selectedAnnouncement as any).posterUrl} 
+                alt={selectedAnnouncement.title}
+                className="mb-4 h-48 w-full rounded-lg object-cover"
+              />
+            )}
+
+            {/* Posted On Date */}
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-500">
+              <Clock className="h-4 w-4" />
+              Posted on {new Date(selectedAnnouncement.date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+            </div>
+
+            {/* Title */}
+            <h2 className="mt-3 text-2xl font-extrabold text-[#0D2840]">{selectedAnnouncement.title}</h2>
+
+            {/* Full Body */}
+            <p className="mt-4 text-base leading-relaxed text-slate-600">{selectedAnnouncement.body}</p>
+
+            {/* Price Badge */}
+            <div className="mt-6 flex gap-4">
+              <span className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold uppercase tracking-wide ${
+                (selectedAnnouncement as any).price 
+                  ? 'bg-red-100 text-red-700' 
+                  : 'bg-green-100 text-green-700'
+              }`}>
+                <DollarSign className="h-4 w-4" />
+                {(selectedAnnouncement as any).price ? `KES ${(selectedAnnouncement as any).price.toLocaleString()}` : 'Free'}
+              </span>
+            </div>
+
+            {/* Contact Info */}
+            <div className="mt-6 space-y-2 border-t border-slate-200 pt-4">
+              <p className="text-sm font-semibold text-slate-600">Contact Information:</p>
+              <a href="tel:+254712345678" className="flex items-center gap-2 text-sm text-slate-600 hover:text-[#F7941D]">
+                <Phone className="h-4 w-4" />
+                +254 712 345 678
+              </a>
+            </div>
+
+            {/* Registration Form */}
+            {!showRegistrationForm ? (
+              <div className="mt-6 flex gap-3">
+                <button 
+                  onClick={() => setAnnouncementModalOpen(false)}
+                  className="flex-1 rounded-lg border border-[#F7941D] px-4 py-2.5 text-sm font-bold text-[#F7941D] hover:bg-[#FFF5E6] transition-colors"
+                >
+                  Close
+                </button>
+                <button 
+                  onClick={() => setShowRegistrationForm(true)}
+                  className="flex-1 rounded-lg bg-[#F7941D] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#E8800A] transition-colors shadow-md flex items-center justify-center gap-2"
+                >
+                  <span>Register</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.272-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.67-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.076 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421-7.403h-.004a9.87 9.87 0 00-5.031 1.378c-3.055 2.118-4.882 5.414-4.882 8.905C.654 19.285 2.56 23 6.9 23h.006c3.34 0 6.169-1.775 7.365-4.3.906-1.93 1.07-4.169.5-6.5-.577-2.35-2.326-4.596-4.785-5.289zm0-2.52c5.51 0 9.998 4.487 9.998 9.998 0 5.51-4.487 9.998-9.998 9.998C2.487 22 0 19.513 0 14 0 8.487 4.487 4 9.998 4z"/></svg>
+                </button>
+              </div>
+            ) : (
+              <div className="mt-6 space-y-4">
+                <h3 className="text-lg font-extrabold text-[#0D2840]">Register for Event</h3>
+                <div>
+                  <label className="block text-sm font-semibold text-[#0D2840] mb-2">Child's Full Name</label>
+                  <input
+                    type="text"
+                    value={regChildName}
+                    onChange={(e) => setRegChildName(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F7941D]"
+                    placeholder="e.g. John Doe"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-[#0D2840] mb-2">Grade</label>
+                  <select
+                    value={regChildGrade}
+                    onChange={(e) => setRegChildGrade(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F7941D]"
+                  >
+                    <option value="">Select Grade</option>
+                    <option value="Playgroup">Playgroup</option>
+                    <option value="PP1">PP1</option>
+                    <option value="PP2">PP2</option>
+                    <option value="Grade 1">Grade 1</option>
+                    <option value="Grade 2">Grade 2</option>
+                  </select>
+                </div>
+                <div className="flex gap-3">
+                  <button 
+                    onClick={() => {
+                      setShowRegistrationForm(false);
+                      setRegChildName('');
+                      setRegChildGrade('');
+                    }}
+                    className="flex-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 transition-colors"
+                  >
+                    Back
+                  </button>
+                  <a
+                    href={`https://wa.me/254712345678?text=I%20would%20like%20to%20register%20for%20the%20${encodeURIComponent(selectedAnnouncement?.title || 'event')}%20event.%0A%0AChild%20Name:%20${encodeURIComponent(regChildName || 'Not provided')}%0AGrade:%20${encodeURIComponent(regChildGrade || 'Not provided')}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setAnnouncementModalOpen(false);
+                      setShowRegistrationForm(false);
+                      setRegChildName('');
+                      setRegChildGrade('');
+                    }}
+                    className="flex-1 rounded-lg bg-[#25D366] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#1FAF4D] transition-colors shadow-md flex items-center justify-center gap-2"
+                  >
+                    <span>Send via WhatsApp</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.272-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.67-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.076 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421-7.403h-.004a9.87 9.87 0 00-5.031 1.378c-3.055 2.118-4.882 5.414-4.882 8.905C.654 19.285 2.56 23 6.9 23h.006c3.34 0 6.169-1.775 7.365-4.3.906-1.93 1.07-4.169.5-6.5-.577-2.35-2.326-4.596-4.785-5.289zm0-2.52c5.51 0 9.998 4.487 9.998 9.998 0 5.51-4.487 9.998-9.998 9.998C2.487 22 0 19.513 0 14 0 8.487 4.487 4 9.998 4z"/></svg>
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ───────────── All Announcements Page ───────────── */}
+      {showAllAnnouncements && (
+        <div className="fixed inset-0 z-40 overflow-y-auto bg-white">
+          {/* Header */}
+          <div className="sticky top-0 bg-white border-b border-slate-200 px-5 sm:px-8 py-6 sm:py-8">
+            <div className="mx-auto max-w-7xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-sm font-bold uppercase tracking-[0.2em] text-[#F7941D]">All Updates</span>
+                  <h1 className="mt-2 text-3xl sm:text-4xl font-extrabold text-[#0D2840]">School Updates & Announcements</h1>
+                </div>
+                <button 
+                  onClick={() => setShowAllAnnouncements(false)}
+                  className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
+                >
+                  <CloseIcon className="h-6 w-6 text-slate-600" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* All Updates List */}
+          <div className="mx-auto max-w-7xl px-5 sm:px-8 py-10 sm:py-12">
+            <div className="space-y-6">
+              {visibleAnnouncements.map((ann) => (
+                <div 
+                  key={ann.id}
+                  className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-6 shadow-md transition-all hover:shadow-lg hover:-translate-y-1"
+                  onClick={() => { setSelectedAnnouncement(ann); setShowAllAnnouncements(false); setAnnouncementModalOpen(true); }}
+                >
+                  <div className="flex flex-col sm:flex-row gap-6">
+                    {/* Image */}
+                    {(ann as any).posterUrl && (
+                      <img 
+                        src={(ann as any).posterUrl} 
+                        alt={ann.title}
+                        className="h-32 w-full sm:w-40 rounded-lg object-cover flex-shrink-0"
+                      />
+                    )}
+
+                    {/* Content */}
+                    <div className="flex-1">
+                      {ann.pinned && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FFAE00] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#0D2840] mb-2">
+                          <Pin className="h-3 w-3" /> Pinned
+                        </span>
+                      )}
+                      
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-500">
+                        <Clock className="h-4 w-4" />
+                        {new Date(ann.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                      </div>
+
+                      <h3 className="mt-2 text-lg sm:text-xl font-extrabold text-[#0D2840] group-hover:text-[#F7941D]">{ann.title}</h3>
+                      
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600">{ann.body}</p>
+
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                          (ann as any).price 
+                            ? 'bg-red-100 text-red-700' 
+                            : 'bg-green-100 text-green-700'
+                        }`}>
+                          <DollarSign className="h-3 w-3" />
+                          {(ann as any).price ? `KES ${(ann as any).price.toLocaleString()}` : 'Free'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ───────────── Parent Feedback Carousel ───────────── */}
@@ -947,25 +1372,47 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
         </div>
 
         <div className="mt-14 grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
-          {REASONS.map(({ icon: Icon, title, text }, i) => (
+          {REASONS.map(({ icon: Icon, title, text, image }, i) => {
+            const { ref: imgRef, imageSrc: imgSrc, isLoading: imgLoading } = useLazyImage(image, 0.1);
+            
+            return (
             <article
               key={title}
-              className={`group relative rounded-3xl rounded-tr-[4.5rem] border border-slate-200 bg-white p-8 shadow-[0_10px_40px_-20px_rgba(13,40,64,0.25)] transition-all duration-300 hover:-translate-y-2 hover:border-[#0D2840]/40 hover:shadow-[0_30px_60px_-25px_rgba(13,40,64,0.45)] ${
+              className={`group relative flex flex-col rounded-3xl rounded-tr-[4.5rem] border border-slate-200 bg-white overflow-hidden shadow-[0_10px_40px_-20px_rgba(13,40,64,0.25)] transition-all duration-300 hover:-translate-y-2 hover:border-[#0D2840]/40 hover:shadow-[0_30px_60px_-25px_rgba(13,40,64,0.45)] ${
                 i === 2 ? 'sm:col-span-2 lg:col-span-1' : ''
               }`}
             >
-              <span className="absolute right-0 top-0 h-16 w-16 rounded-tr-[4.5rem] border-r-4 border-t-4 border-[#0D2840] opacity-80 transition-colors group-hover:border-[#FFAE00]" aria-hidden="true" />
-              <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#0D2840] text-white shadow-lg shadow-[#0D2840]/30 transition-colors duration-300 group-hover:bg-[#FFAE00] group-hover:text-[#0D2840]">
-                <Icon className="h-7 w-7" aria-hidden="true" />
-              </span>
-              <h3 className="mt-6 text-xl font-extrabold text-[#0D2840]">{title}</h3>
-              <p className="mt-3 leading-relaxed text-slate-500">{text}</p>
-              <a href="#enquire" onClick={(e) => handleNavClick(e, '#enquire')} className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#0D2840] transition-colors hover:text-[#F7941D]">
-                Learn More
-                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-              </a>
+              {/* Image Container */}
+              <div className="relative h-48 w-full overflow-hidden bg-slate-100">
+                {imgLoading && (
+                  <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200" />
+                )}
+                {imgSrc && (
+                  <img
+                    ref={imgRef}
+                    src={imgSrc}
+                    alt={title}
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-110"
+                  />
+                )}
+              </div>
+
+              {/* Content Container */}
+              <div className="relative flex flex-1 flex-col p-8">
+                <span className="absolute right-0 top-0 h-16 w-16 rounded-tr-[4.5rem] border-r-4 border-t-4 border-[#0D2840] opacity-80 transition-colors group-hover:border-[#FFAE00]" aria-hidden="true" />
+                <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#0D2840] text-white shadow-lg shadow-[#0D2840]/30 transition-colors duration-300 group-hover:bg-[#FFAE00] group-hover:text-[#0D2840]">
+                  <Icon className="h-7 w-7" aria-hidden="true" />
+                </span>
+                <h3 className="mt-6 text-xl font-extrabold text-[#0D2840]">{title}</h3>
+                <p className="mt-3 flex-1 leading-relaxed text-slate-500">{text}</p>
+                <a href="#enquire" onClick={(e) => handleNavClick(e, '#enquire')} className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#0D2840] transition-colors hover:text-[#F7941D]">
+                  Learn More
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+                </a>
+              </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -1120,28 +1567,54 @@ export const LandingPage: React.FC<LandingPageProps> = ({ content, onEnterSystem
           <p className="mt-4 text-slate-500">Vibrant classrooms, outdoor play areas, creative arts and everyday learning moments.</p>
         </div>
 
-        <div className="mt-12 grid auto-rows-[200px] grid-cols-2 gap-4 sm:auto-rows-[220px] lg:grid-cols-4">
-          {galleryImages.map((img, i) => (
-            <figure
-              key={img.id}
-              className={`group relative overflow-hidden rounded-3xl rounded-tr-[3rem] bg-slate-200 shadow-[0_10px_40px_-20px_rgba(13,40,64,0.35)] ${
-                i === 0 ? 'col-span-2 row-span-2' : ''
-              } ${i === 3 ? 'lg:col-span-2' : ''}`}
-            >
-              <img
-                src={img.url}
-                alt={img.title}
-                loading="lazy"
-                className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-              />
-              <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0D2840]/90 via-[#0D2840]/40 to-transparent p-4 pt-10">
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#FFAE00] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0D2840]">
-                  <ImageIcon className="h-3 w-3" aria-hidden="true" /> {img.category}
-                </span>
-                <span className="mt-1.5 block text-sm font-bold text-white">{img.title}</span>
-              </figcaption>
-            </figure>
-          ))}
+        <div className="mt-12 grid auto-rows-[280px] grid-cols-1 gap-6 sm:grid-cols-2 lg:auto-rows-[300px] lg:grid-cols-4">
+          {galleryImages.map((img, i) => {
+            const { ref, imageSrc, isLoading } = useLazyImage(img.url, 0.1);
+            let spanClasses = '';
+            // Create a bento layout with varied sizes
+            if (i === 0) spanClasses = 'sm:col-span-2 lg:row-span-2 lg:auto-rows-[300px]';
+            else if (i === 1) spanClasses = 'sm:col-span-1 lg:col-span-2';
+            else if (i === 2) spanClasses = 'sm:col-span-1 lg:col-span-1';
+            
+            return (
+              <figure
+                key={img.id}
+                className={`group relative overflow-hidden rounded-3xl rounded-tr-[3.5rem] bg-slate-200 shadow-[0_10px_40px_-20px_rgba(13,40,64,0.35)] transition-all duration-300 hover:shadow-[0_20px_60px_-15px_rgba(13,40,64,0.45)] hover:-translate-y-1 ${spanClasses}`}
+              >
+                {/* Loading skeleton */}
+                {isLoading && (
+                  <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200" />
+                )}
+                
+                {/* Lazy loaded image */}
+                {imageSrc && (
+                  <img
+                    ref={ref}
+                    src={imageSrc}
+                    alt={img.title}
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                  />
+                )}
+                
+                {/* Placeholder when not yet loaded */}
+                {!imageSrc && (
+                  <img
+                    ref={ref}
+                    src={`data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect fill='%23e2e8f0' width='100' height='100'/%3E%3C/svg%3E`}
+                    alt="Loading..."
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                
+                <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0D2840]/95 via-[#0D2840]/50 to-transparent p-6 pt-16 transition-all duration-300">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFAE00] px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-[#0D2840] shadow-lg">
+                    <ImageIcon className="h-3 w-3" aria-hidden="true" /> {img.category}
+                  </span>
+                  <span className="mt-2.5 block text-sm font-bold leading-snug text-white lg:text-base">{img.title}</span>
+                </figcaption>
+              </figure>
+            );
+          })}
         </div>
       </section>
 
