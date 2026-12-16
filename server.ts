@@ -66,7 +66,18 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json());
+// Security headers on every response
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  next();
+});
+
+// Limit JSON body size to prevent memory exhaustion
+app.use(express.json({ limit: '100kb' }));
 
 // Ignore non-fatal WebSocket and HMR runtime errors per AI Studio environment constraints
 process.on('uncaughtException', (err: any) => {
@@ -164,39 +175,99 @@ interface StaffAccount {
   userId: string;
 }
 
-let staffAccounts: StaffAccount[] = [
-  {
-    email: 'kindergarten@pceastandrews.org',
-    passwordHash: hashPassword('Kindergarten2026!'),
+// Seed passwords come from environment variables, never from source code.
+// If a variable is missing, that account is not created.
+let staffAccounts: StaffAccount[] = [];
+if (process.env.STAFF1_EMAIL && process.env.STAFF1_PASSWORD) {
+  staffAccounts.push({
+    email: process.env.STAFF1_EMAIL,
+    passwordHash: hashPassword(process.env.STAFF1_PASSWORD),
     userId: 'user_admin_1'
-  },
-  {
-    email: 'ict.team@pceastandrews.org',
-    passwordHash: hashPassword('ICT2026!'),
+  });
+}
+if (process.env.STAFF2_EMAIL && process.env.STAFF2_PASSWORD) {
+  staffAccounts.push({
+    email: process.env.STAFF2_EMAIL,
+    passwordHash: hashPassword(process.env.STAFF2_PASSWORD),
     userId: 'user_admin_2'
+  });
+}
+
+// ----- Session tokens (in-memory, expire after 8 hours) -----
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const activeSessions = new Map<string, { userId: string; expiresAt: number }>();
+
+function issueSession(userId: string): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  activeSessions.set(token, { userId, expiresAt: Date.now() + SESSION_TTL_MS });
+  return token;
+}
+
+// Middleware: protects every data-changing or private route
+function requireAuth(req: Request, res: Response, next: () => void) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const session = token ? activeSessions.get(token) : undefined;
+  if (!session || session.expiresAt < Date.now()) {
+    if (token) activeSessions.delete(token);
+    return res.status(401).json({ error: 'Authentication required.' });
   }
-];
+  next();
+}
+
+// ----- Login rate limiting (per IP, 5 failures per 15 minutes) -----
+const loginFailures = new Map<string, { count: number; windowStart: number }>();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 5;
+
+function clientKey(req: Request): string {
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function isLoginBlocked(key: string): boolean {
+  const rec = loginFailures.get(key);
+  if (!rec) return false;
+  if (Date.now() - rec.windowStart > LOGIN_WINDOW_MS) {
+    loginFailures.delete(key);
+    return false;
+  }
+  return rec.count >= LOGIN_MAX_FAILURES;
+}
+
+function recordLoginFailure(key: string) {
+  const now = Date.now();
+  const rec = loginFailures.get(key);
+  if (!rec || now - rec.windowStart > LOGIN_WINDOW_MS) {
+    loginFailures.set(key, { count: 1, windowStart: now });
+  } else {
+    rec.count += 1;
+  }
+}
 
 // Users / Auth endpoints
-app.get('/api/users', (req: Request, res: Response) => {
+// Returns only non-sensitive profile fields; no account credentials are exposed.
+app.get('/api/users', requireAuth, (req: Request, res: Response) => {
   res.json(DEMO_USERS);
 });
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, password } = req.body;
-  if (!email || !password) {
+  const key = clientKey(req);
+  if (isLoginBlocked(key)) {
+    return res.status(429).json({ error: 'Too many failed attempts. Please try again in 15 minutes.' });
+  }
+
+  const { email, password } = req.body || {};
+  if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
     return res.status(400).json({ error: 'Email and password are required.' });
   }
 
   const trimmedEmail = email.trim().toLowerCase();
   const account = staffAccounts.find(a => a.email.toLowerCase() === trimmedEmail);
 
-  if (!account) {
-    return res.status(401).json({ error: 'No staff account found with that email address.' });
-  }
-
-  if (!verifyPassword(password, account.passwordHash)) {
-    return res.status(401).json({ error: 'Incorrect password. Please try again.' });
+  // Same generic message for unknown email and wrong password (prevents user enumeration)
+  if (!account || !verifyPassword(password, account.passwordHash)) {
+    recordLoginFailure(key);
+    return res.status(401).json({ error: 'Invalid email or password.' });
   }
 
   const matchedUser = DEMO_USERS.find(u => u.id === account.userId);
@@ -204,13 +275,15 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     return res.status(500).json({ error: 'User profile not found.' });
   }
 
-  res.json(matchedUser);
+  loginFailures.delete(key);
+  const token = issueSession(account.userId);
+  res.json({ ...matchedUser, token });
 });
 
-// Change password endpoint
-app.post('/api/auth/change-password', (req: Request, res: Response) => {
-  const { email, currentPassword, newPassword } = req.body;
-  if (!email || !currentPassword || !newPassword) {
+// Password change requires a valid session AND the current password
+app.post('/api/auth/change-password', requireAuth, (req: Request, res: Response) => {
+  const { email, currentPassword, newPassword } = req.body || {};
+  if (typeof email !== 'string' || typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
     return res.status(400).json({ error: 'Email, current password, and new password are required.' });
   }
 
@@ -225,8 +298,8 @@ app.post('/api/auth/change-password', (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
 
-  if (newPassword.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  if (newPassword.length < 12) {
+    return res.status(400).json({ error: 'New password must be at least 12 characters.' });
   }
 
   account.passwordHash = hashPassword(newPassword);
@@ -258,7 +331,7 @@ app.get('/api/students', (req: Request, res: Response) => {
   res.json(result);
 });
 
-app.post('/api/students', (req: Request, res: Response) => {
+app.post('/api/students', requireAuth, (req: Request, res: Response) => {
   const body = req.body;
   const newStudent: Student = {
     id: `std_${Date.now()}`,
@@ -294,7 +367,7 @@ app.post('/api/students', (req: Request, res: Response) => {
   res.status(201).json(newStudent);
 });
 
-app.put('/api/students/:id', (req: Request, res: Response) => {
+app.put('/api/students/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const index = studentsStore.findIndex(s => s.id === id);
   if (index === -1) {
@@ -310,7 +383,7 @@ app.put('/api/students/:id', (req: Request, res: Response) => {
   res.json(studentsStore[index]);
 });
 
-app.delete('/api/students/:id', (req: Request, res: Response) => {
+app.delete('/api/students/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const index = studentsStore.findIndex(s => s.id === id);
   if (index === -1) {
@@ -377,7 +450,7 @@ app.get('/api/fees/summary', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/fees/payments', (req: Request, res: Response) => {
+app.post('/api/fees/payments', requireAuth, (req: Request, res: Response) => {
   const { studentId, amount, paymentMethod, notes, recordedBy } = req.body;
   const student = studentsStore.find(s => s.id === studentId);
   if (!student) {
@@ -418,7 +491,7 @@ app.post('/api/fees/payments', (req: Request, res: Response) => {
   res.status(201).json({ payment: newPayment, updatedStudent: student });
 });
 
-app.delete('/api/fees/payments/:id', (req: Request, res: Response) => {
+app.delete('/api/fees/payments/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const index = paymentsStore.findIndex(p => p.id === id);
   if (index === -1) {
@@ -497,7 +570,7 @@ app.get('/api/grades', (req: Request, res: Response) => {
   res.json(results);
 });
 
-app.post('/api/grades/batch', (req: Request, res: Response) => {
+app.post('/api/grades/batch', requireAuth, (req: Request, res: Response) => {
   const { updates } = req.body; // array of GradeRecord items
   if (!Array.isArray(updates)) {
     return res.status(400).json({ error: 'Updates must be an array' });
@@ -559,7 +632,7 @@ app.post('/api/grades/batch', (req: Request, res: Response) => {
 });
 
 
-app.delete('/api/grades/:id', (req: Request, res: Response) => {
+app.delete('/api/grades/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   gradesStore = gradesStore.filter(g => g.id !== id);
 
@@ -585,7 +658,7 @@ app.get('/api/timetable', (req: Request, res: Response) => {
   res.json(result);
 });
 
-app.post('/api/timetable', (req: Request, res: Response) => {
+app.post('/api/timetable', requireAuth, (req: Request, res: Response) => {
   const slot: TimetableSlot = {
     id: `tt_${Date.now()}`,
     dayOfWeek: req.body.dayOfWeek,
@@ -644,7 +717,7 @@ app.post('/api/timetable', (req: Request, res: Response) => {
   res.status(201).json(slot);
 });
 
-app.delete('/api/timetable/:id', (req: Request, res: Response) => {
+app.delete('/api/timetable/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   timetableStore = timetableStore.filter(t => t.id !== id);
   res.json({ message: 'Timetable slot removed' });
@@ -671,7 +744,7 @@ app.get('/api/events', (req: Request, res: Response) => {
   res.json(result);
 });
 
-app.post('/api/events', (req: Request, res: Response) => {
+app.post('/api/events', requireAuth, (req: Request, res: Response) => {
   const body = req.body || {};
 
   if (!body.title || !body.startDate) {
@@ -702,7 +775,7 @@ app.post('/api/events', (req: Request, res: Response) => {
   res.status(201).json(newEvent);
 });
 
-app.put('/api/events/:id', (req: Request, res: Response) => {
+app.put('/api/events/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const index = eventsStore.findIndex(e => e.id === id);
   if (index === -1) {
@@ -718,7 +791,7 @@ app.put('/api/events/:id', (req: Request, res: Response) => {
   res.json(eventsStore[index]);
 });
 
-app.delete('/api/events/:id', (req: Request, res: Response) => {
+app.delete('/api/events/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   eventsStore = eventsStore.filter(e => e.id !== id);
 
@@ -747,7 +820,7 @@ app.get('/api/cms', (req: Request, res: Response) => {
   res.json(cmsContentStore || {});
 });
 
-app.post('/api/cms', (req: Request, res: Response) => {
+app.post('/api/cms', requireAuth, (req: Request, res: Response) => {
   const content = req.body;
   if (!content || typeof content !== 'object') {
     return res.status(400).json({ error: 'Invalid CMS content.' });
@@ -767,7 +840,7 @@ app.post('/api/cms', (req: Request, res: Response) => {
 });
 
 // Partial CMS update — merges only the provided fields
-app.patch('/api/cms', (req: Request, res: Response) => {
+app.patch('/api/cms', requireAuth, (req: Request, res: Response) => {
   const updates = req.body;
   if (!updates || typeof updates !== 'object') {
     return res.status(400).json({ error: 'Invalid CMS content.' });

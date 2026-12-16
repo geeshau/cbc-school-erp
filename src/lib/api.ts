@@ -15,6 +15,18 @@ import {
   INITIAL_EVENTS
 } from '../data/mockData';
 
+// Helper: include auth token from sessionStorage in all requests
+function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const token = sessionStorage.getItem('auth_token');
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 // Safe API caller that queries the Express server with fallback to in-memory state
 export const api = {
   async getUsers(): Promise<User[]> {
@@ -75,7 +87,7 @@ export const api = {
     try {
       const res = await fetch('/api/students', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(studentData)
       });
       if (res.ok) return await res.json();
@@ -110,7 +122,7 @@ export const api = {
 
   async deleteStudent(id: string): Promise<{ message: string }> {
     try {
-      const res = await fetch(`/api/students/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/students/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
       if (res.ok) return await res.json();
       const err = await res.json().catch(() => ({ error: 'Failed to delete student' }));
       throw new Error(err.error || 'Failed to delete student');
@@ -122,7 +134,7 @@ export const api = {
 
   async deletePayment(id: string): Promise<{ message: string }> {
     try {
-      const res = await fetch(`/api/fees/payments/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/fees/payments/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
     return { message: 'Payment removed' };
@@ -130,7 +142,7 @@ export const api = {
 
   async deleteGrade(id: string): Promise<{ message: string }> {
     try {
-      const res = await fetch(`/api/grades/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/grades/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
     return { message: 'Grade record removed' };
@@ -161,7 +173,7 @@ export const api = {
     try {
       const res = await fetch('/api/fees/payments', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(paymentData)
       });
       if (res.ok) return await res.json();
@@ -199,7 +211,7 @@ export const api = {
     try {
       const res = await fetch('/api/grades/batch', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ updates })
       });
       if (res.ok) return await res.json();
@@ -219,7 +231,7 @@ export const api = {
   async addTimetableSlot(slot: Partial<TimetableSlot>): Promise<TimetableSlot> {
     const res = await fetch('/api/timetable', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(slot)
     });
     if (!res.ok) {
@@ -231,7 +243,7 @@ export const api = {
 
   async deleteTimetableSlot(id: string): Promise<any> {
     try {
-      const res = await fetch(`/api/timetable/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/timetable/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
     return { message: 'Slot deleted' };
@@ -291,7 +303,7 @@ export const api = {
     try {
       const res = await fetch(`/api/events/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(updates)
       });
       if (res.ok) return await res.json();
@@ -301,7 +313,7 @@ export const api = {
 
   async deleteEvent(id: string): Promise<{ message: string }> {
     try {
-      const res = await fetch(`/api/events/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/events/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
     return { message: 'Event removed' };
@@ -324,7 +336,7 @@ export const api = {
     try {
       const res = await fetch('/api/cms', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(content)
       });
       if (res.ok) return await res.json();
@@ -340,7 +352,7 @@ export const api = {
     try {
       const res = await fetch('/api/cms', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(updates)
       });
       if (res.ok) return await res.json();

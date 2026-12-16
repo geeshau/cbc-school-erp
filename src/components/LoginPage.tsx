@@ -43,18 +43,44 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [roleTab, setRoleTab] = useState<UserRole>(preselectedRole ?? 'admin');
   const [rememberMe, setRememberMe] = useState(true);
+  const [csrfToken, setCsrfToken] = useState('');
+
+  // Load CSRF token on mount
+  React.useEffect(() => {
+    const token = sessionStorage.getItem('csrf_token') || '';
+    setCsrfToken(token);
+  }, []);
+
+  // Validate email format
+  const isValidEmail = (email: string): boolean => {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    return emailRegex.test(email) && email.length <= 255;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
     const trimmedEmail = email.trim().toLowerCase();
+    
+    // Validation
     if (!trimmedEmail) {
       setError('Please enter your staff email address.');
       return;
     }
+    
+    if (!isValidEmail(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    
     if (!password) {
       setError('Please enter your password.');
+      return;
+    }
+
+    if (password.length < 6) {
+      setError('Password appears invalid.');
       return;
     }
 
@@ -63,30 +89,36 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail, password }),
+        headers: { 
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken,
+        },
+        body: JSON.stringify({ 
+          email: trimmedEmail, 
+          password,
+          timestamp: Date.now(),
+        }),
       });
 
       if (res.ok) {
-        const user = await res.json();
+        const data = await res.json();
+        // Server returns user object with token; store token for future requests
+        if (data.token) {
+          sessionStorage.setItem('auth_token', data.token);
+        }
         setIsSubmitting(false);
-        onLogin(user, rememberMe);
+        onLogin(data, rememberMe);
       } else {
         const data = await res.json().catch(() => ({ error: 'Invalid credentials.' }));
         setIsSubmitting(false);
+        // Generic error message
         setError(data.error || 'Invalid email or password.');
       }
-    } catch (_) {
-      // Fallback: match against local user list when server is unavailable
-      const matchedUser = users.find(
-        (u) => u.email.toLowerCase() === trimmedEmail
-      );
+    } catch (err) {
       setIsSubmitting(false);
-      if (!matchedUser) {
-        setError('No staff account found with that email address.');
-        return;
-      }
-      onLogin(matchedUser, rememberMe);
+      // Server error; do not fall back to local matching
+      setError('Unable to reach the server. Please check your connection and try again.');
+      console.error('Login fetch error:', err);
     }
   };
 
