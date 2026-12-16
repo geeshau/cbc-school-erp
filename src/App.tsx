@@ -44,9 +44,18 @@ export default function App() {
 
   const getSavedSession = (): { appMode: 'landing' | 'login' | 'system'; activeTab: TabType; currentUser: User | null; rememberMe: boolean } | null => {
     try {
-      // sessionStorage survives refresh; localStorage survives browser close (remember me)
+      // ✅ SECURITY FIX: Only restore appMode and activeTab, NOT sensitive user data
+      // currentUser will be null; it's fetched from API if token exists
       const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          appMode: parsed.appMode,
+          activeTab: parsed.activeTab,
+          currentUser: null,  // ← Always null; prevents sensitive data in localStorage
+          rememberMe: parsed.rememberMe
+        };
+      }
     } catch {}
     return null;
   };
@@ -85,14 +94,15 @@ export default function App() {
   // Persist session state to storage on every relevant change
   useEffect(() => {
     if (appMode !== 'system') return; // Only persist when logged in
-    const sessionData = JSON.stringify({ appMode, activeTab, currentUser, rememberMe });
+    // ✅ SECURITY FIX: Store ONLY non-sensitive session state (not currentUser)
+    const sessionData = JSON.stringify({ appMode, activeTab, rememberMe });
     try {
       sessionStorage.setItem(SESSION_KEY, sessionData);
       if (rememberMe) {
         localStorage.setItem(SESSION_KEY, sessionData);
       }
     } catch {}
-  }, [appMode, activeTab, currentUser, rememberMe]);
+  }, [appMode, activeTab, rememberMe]);
 
   // Database Connection Status
   const [dbStatus, setDbStatus] = useState<{ provider: string; connected: boolean }>({

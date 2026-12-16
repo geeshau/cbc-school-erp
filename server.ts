@@ -6,6 +6,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { MongoClient, Db } from 'mongodb';
 import { createServer as createViteServer } from 'vite';
+import DOMPurify from 'isomorphic-dompurify';
 
 import {
   DEMO_USERS,
@@ -250,6 +251,47 @@ app.get('/api/users', requireAuth, (req: Request, res: Response) => {
   res.json(DEMO_USERS);
 });
 
+// Students endpoint: now requires authentication and returns only public fields to prevent data leakage
+app.get('/api/students', requireAuth, (req: Request, res: Response) => {
+  const { grade, status, search } = req.query;
+  let result = [...studentsStore];
+
+  if (grade && typeof grade === 'string' && grade !== 'all') {
+    result = result.filter(s => s.grade.toLowerCase() === grade.toLowerCase());
+  }
+  if (status && typeof status === 'string' && status !== 'all') {
+    result = result.filter(s => s.status === status);
+  }
+  if (search && typeof search === 'string') {
+    const q = search.toLowerCase();
+    result = result.filter(
+      s =>
+        s.firstName.toLowerCase().includes(q) ||
+        s.lastName.toLowerCase().includes(q) ||
+        s.admissionNumber.toLowerCase().includes(q) ||
+        s.guardianName.toLowerCase().includes(q)
+    );
+  }
+
+  // ✅ SECURITY FIX: Return only public fields (no medical notes, guardian contact, fees)
+  const safeSummary = result.map(s => ({
+    id: s.id,
+    firstName: s.firstName,
+    lastName: s.lastName,
+    admissionNumber: s.admissionNumber,
+    grade: s.grade,
+    stream: s.stream,
+    status: s.status,
+    enrollmentDate: s.enrollmentDate,
+    gender: s.gender,
+    dateOfBirth: s.dateOfBirth,
+    performanceIndex: s.performanceIndex
+    // ❌ Intentionally excluded: medicalNotes, guardianPhone, guardianEmail, emergencyContact, address, feeBalance
+  }));
+
+  res.json(safeSummary);
+});
+
 app.post('/api/auth/login', (req: Request, res: Response) => {
   const key = clientKey(req);
   if (isLoginBlocked(key)) {
@@ -264,8 +306,12 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   const trimmedEmail = email.trim().toLowerCase();
   const account = staffAccounts.find(a => a.email.toLowerCase() === trimmedEmail);
 
-  // Same generic message for unknown email and wrong password (prevents user enumeration)
-  if (!account || !verifyPassword(password, account.passwordHash)) {
+  // ✅ TIMING ATTACK FIX: Always call verifyPassword, even if account doesn't exist
+  // Use a dummy hash to ensure consistent timing (prevents email enumeration via response time)
+  const dummyHash = crypto.scryptSync('dummy', 'salt', 64).toString('hex') + ':' + crypto.randomBytes(32).toString('hex');
+  const passwordOk = verifyPassword(password, account?.passwordHash || dummyHash);
+  
+  if (!account || !passwordOk) {
     recordLoginFailure(key);
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
@@ -306,29 +352,31 @@ app.post('/api/auth/change-password', requireAuth, (req: Request, res: Response)
   res.json({ message: 'Password updated successfully.' });
 });
 
-// Students / Enrolment endpoints
-app.get('/api/students', (req: Request, res: Response) => {
-  const { grade, status, search } = req.query;
-  let result = [...studentsStore];
+// Get full student record including sensitive fields (admin/staff only)
+app.get('/api/students/:id/full', requireAuth, (req: Request, res: Response) => {
+  const student = studentsStore.find(s => s.id === req.params.id);
+  if (!student) {
+    return res.status(404).json({ error: 'Student not found' });
+  }
+  // Full record with all sensitive fields for authorized staff
+  res.json(student);
+});
 
-  if (grade && typeof grade === 'string' && grade !== 'all') {
-    result = result.filter(s => s.grade.toLowerCase() === grade.toLowerCase());
+// Get student contact information (admin/staff only)
+app.get('/api/students/:id/contacts', requireAuth, (req: Request, res: Response) => {
+  const student = studentsStore.find(s => s.id === req.params.id);
+  if (!student) {
+    return res.status(404).json({ error: 'Student not found' });
   }
-  if (status && typeof status === 'string' && status !== 'all') {
-    result = result.filter(s => s.status === status);
-  }
-  if (search && typeof search === 'string') {
-    const q = search.toLowerCase();
-    result = result.filter(
-      s =>
-        s.firstName.toLowerCase().includes(q) ||
-        s.lastName.toLowerCase().includes(q) ||
-        s.admissionNumber.toLowerCase().includes(q) ||
-        s.guardianName.toLowerCase().includes(q)
-    );
-  }
-
-  res.json(result);
+  res.json({
+    id: student.id,
+    guardianName: student.guardianName,
+    guardianPhone: student.guardianPhone,
+    guardianEmail: student.guardianEmail,
+    emergencyContact: student.emergencyContact,
+    medicalNotes: student.medicalNotes,
+    address: student.address
+  });
 });
 
 app.post('/api/students', requireAuth, (req: Request, res: Response) => {
@@ -367,6 +415,13 @@ app.post('/api/students', requireAuth, (req: Request, res: Response) => {
   res.status(201).json(newStudent);
 });
 
+// ✅ IDOR FIX: Whitelist of updatable fields (prevent injection of admin flags, etc.)
+const STUDENT_UPDATABLE_FIELDS = [
+  'firstName', 'lastName', 'gender', 'dateOfBirth', 'grade', 'stream',
+  'guardianName', 'guardianPhone', 'guardianEmail', 'guardianRelationship',
+  'address', 'emergencyContact', 'medicalNotes', 'enrollmentDate'
+];
+
 app.put('/api/students/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const index = studentsStore.findIndex(s => s.id === id);
@@ -374,10 +429,18 @@ app.put('/api/students/:id', requireAuth, (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Student not found' });
   }
 
-  studentsStore[index] = { ...studentsStore[index], ...req.body };
+  // ✅ IDOR FIX: Only allow specific fields to be updated (whitelist)
+  const updates: any = {};
+  for (const field of STUDENT_UPDATABLE_FIELDS) {
+    if (field in req.body) {
+      updates[field] = req.body[field];
+    }
+  }
+
+  studentsStore[index] = { ...studentsStore[index], ...updates };
 
   if (isMongoConnected && mongoDb) {
-    mongoDb.collection('students').updateOne({ id }, { $set: req.body }).catch(console.error);
+    mongoDb.collection('students').updateOne({ id }, { $set: updates }).catch(console.error);
   }
 
   res.json(studentsStore[index]);
@@ -802,6 +865,37 @@ app.delete('/api/events/:id', requireAuth, (req: Request, res: Response) => {
   res.json({ message: 'Event removed' });
 });
 
+// ✅ Helper: Sanitize text content to prevent XSS
+function sanitizeTextContent(text: string | undefined): string | undefined {
+  if (!text || typeof text !== 'string') return text;
+  // Remove all HTML tags, keep only text
+  return DOMPurify.sanitize(text, { ALLOWED_TAGS: [] });
+}
+
+function sanitizeHTMLContent(html: string | undefined): string | undefined {
+  if (!html || typeof html !== 'string') return html;
+  // Allow only safe formatting tags
+  return DOMPurify.sanitize(html, { ALLOWED_TAGS: ['b', 'i', 'em', 'strong', 'br', 'p', 'ul', 'ol', 'li'] });
+}
+
+function sanitizeAnnouncements(announcements: any[] | undefined): any[] | undefined {
+  if (!Array.isArray(announcements)) return announcements;
+  return announcements.map((a: any) => ({
+    ...a,
+    title: sanitizeTextContent(a.title),
+    body: sanitizeHTMLContent(a.body)
+  }));
+}
+
+function sanitizeFeedback(comments: any[] | undefined): any[] | undefined {
+  if (!Array.isArray(comments)) return comments;
+  return comments.map((f: any) => ({
+    ...f,
+    text: sanitizeTextContent(f.text),
+    role: sanitizeTextContent(f.role)
+  }));
+}
+
 // ----- Website CMS Content Endpoints -----
 app.get('/api/cms', (req: Request, res: Response) => {
   if (isMongoConnected && mongoDb) {
@@ -826,12 +920,27 @@ app.post('/api/cms', requireAuth, (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Invalid CMS content.' });
   }
 
-  cmsContentStore = { ...content };
+  // ✅ SECURITY FIX: Sanitize all user-provided text to prevent XSS
+  const sanitizedContent = {
+    ...content,
+    announcementText: sanitizeTextContent(content.announcementText),
+    announcements: sanitizeAnnouncements(content.announcements),
+    feedbackComments: sanitizeFeedback(content.feedbackComments),
+    // Safe fields: phone, email, heroTitle, heroSubtitle, etc. (but sanitize if HTML)
+    heroTitle: sanitizeTextContent(content.heroTitle),
+    heroSubtitle: sanitizeTextContent(content.heroSubtitle),
+    location: sanitizeTextContent(content.location),
+    phone: sanitizeTextContent(content.phone),
+    email: sanitizeTextContent(content.email),
+    altEmail: sanitizeTextContent(content.altEmail)
+  };
+
+  cmsContentStore = { ...sanitizedContent };
 
   if (isMongoConnected && mongoDb) {
     mongoDb.collection('cms').updateOne(
       { _key: 'website_content' },
-      { $set: { ...content, _key: 'website_content', updatedAt: new Date().toISOString() } },
+      { $set: { ...sanitizedContent, _key: 'website_content', updatedAt: new Date().toISOString() } },
       { upsert: true }
     ).catch(console.error);
   }
@@ -846,12 +955,26 @@ app.patch('/api/cms', requireAuth, (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Invalid CMS content.' });
   }
 
-  cmsContentStore = { ...(cmsContentStore || {}), ...updates };
+  // ✅ SECURITY FIX: Sanitize updates to prevent XSS
+  const sanitizedUpdates = {
+    ...updates,
+    announcementText: updates.announcementText ? sanitizeTextContent(updates.announcementText) : undefined,
+    announcements: updates.announcements ? sanitizeAnnouncements(updates.announcements) : undefined,
+    feedbackComments: updates.feedbackComments ? sanitizeFeedback(updates.feedbackComments) : undefined,
+    heroTitle: updates.heroTitle ? sanitizeTextContent(updates.heroTitle) : undefined,
+    heroSubtitle: updates.heroSubtitle ? sanitizeTextContent(updates.heroSubtitle) : undefined,
+    location: updates.location ? sanitizeTextContent(updates.location) : undefined,
+    phone: updates.phone ? sanitizeTextContent(updates.phone) : undefined,
+    email: updates.email ? sanitizeTextContent(updates.email) : undefined,
+    altEmail: updates.altEmail ? sanitizeTextContent(updates.altEmail) : undefined
+  };
+
+  cmsContentStore = { ...(cmsContentStore || {}), ...sanitizedUpdates };
 
   if (isMongoConnected && mongoDb) {
     mongoDb.collection('cms').updateOne(
       { _key: 'website_content' },
-      { $set: { ...updates, _key: 'website_content', updatedAt: new Date().toISOString() } },
+      { $set: { ...sanitizedUpdates, _key: 'website_content', updatedAt: new Date().toISOString() } },
       { upsert: true }
     ).catch(console.error);
   }
