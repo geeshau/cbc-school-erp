@@ -29,54 +29,25 @@ export const ReportCardsManager: React.FC<ReportCardsManagerProps> = ({
 
   const selectedStudent = students.find((s) => s.id === selectedStudentId) || students[0];
 
-  // Subjects for the report card
-  const subjectsList = [
-    'Mathematics',
-    'Physics',
-    'English Literature',
-    'Chemistry',
-    'Biology',
-    'History & Citizenship',
-    'Geography',
-    'Computer Studies'
-  ];
-
-  // Helper to get grade info
-  const getSubjectMark = (subjectName: string) => {
-    const match = grades.find(
-      (g) =>
-        g.studentId === selectedStudent?.id &&
-        g.subject.toLowerCase() === subjectName.toLowerCase()
-    );
-
-    if (match) {
-      return {
-        ca: Math.round(match.score * 0.3),
-        exam: Math.round(match.score * 0.7),
-        total: match.score,
-        grade: match.letterGrade,
-        remarks: match.remarks || 'Commendable performance'
-      };
-    }
-
-    // Default calculated mark based on student general standing
-    const base = selectedStudent?.admissionNumber.includes('0101') ? 88 : 74;
+  // Only marks that were actually recorded for this learner and term.
+  // An end-of-term mark takes the place of other assessments in the same subject.
+  const recorded = grades.filter((g) => g.studentId === selectedStudent?.id && g.term === selectedTerm);
+  const subjectResults = [...new Set(recorded.map((g) => g.subject))].map((subject) => {
+    const marks = recorded.filter((g) => g.subject === subject);
+    const mark = marks.find((g) => g.assessmentType === 'End-Term') || marks[0];
+    const ca = Math.round(mark.score * 0.3);
     return {
-      ca: 26,
-      exam: base - 26,
-      total: base,
-      grade: base >= 80 ? 'A' : base >= 70 ? 'B' : 'C',
-      remarks: 'Consistently engaged in lessons and tasks.'
+      name: subject,
+      ca,
+      exam: mark.score - ca,
+      total: mark.score,
+      grade: mark.letterGrade,
+      remarks: mark.remarks
     };
-  };
-
-  const subjectResults = subjectsList.map((subject) => ({
-    name: subject,
-    ...getSubjectMark(subject)
-  }));
+  });
 
   const totalScore = subjectResults.reduce((acc, curr) => acc + curr.total, 0);
-  const averageScore = (totalScore / subjectResults.length).toFixed(1);
+  const averageScore = subjectResults.length ? (totalScore / subjectResults.length).toFixed(1) : '0.0';
 
   const handlePrint = () => {
     window.print();

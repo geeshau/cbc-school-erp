@@ -26,17 +26,21 @@ import {
   SchoolEvent,
   UserRole,
 } from './types';
-import { api } from './lib/api';
-import {
-  DEMO_USERS,
-  INITIAL_STUDENTS,
-  INITIAL_PAYMENTS,
-  INITIAL_GRADES,
-  INITIAL_TIMETABLE,
-  INITIAL_EVENTS
-} from './data/mockData';
-import { CheckCircle2, ArrowLeft } from 'lucide-react';
+import { api, SESSION_EXPIRED_EVENT } from './lib/api';
+import { AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { useTheme } from './lib/theme';
+
+// Shown only until the signed-in staff profile arrives from the server
+const LOADING_USER: User = {
+  id: '',
+  name: 'Staff',
+  email: '',
+  role: 'teacher',
+  title: '',
+  assignedClasses: [],
+  assignedSubjects: [],
+  phone: ''
+};
 
 export default function App() {
   // ---- Session persistence helpers ----
@@ -62,7 +66,9 @@ export default function App() {
 
   const saved = getSavedSession();
 
-  const [appMode, setAppMode] = useState<'landing' | 'login' | 'system'>(saved?.appMode === 'system' ? 'system' : 'landing');
+  const [appMode, setAppMode] = useState<'landing' | 'login' | 'system'>(
+    saved?.appMode !== 'system' ? 'landing' : sessionStorage.getItem('auth_token') ? 'system' : 'login'
+  );
   const [loginRole, setLoginRole] = useState<UserRole | undefined>(undefined);
   const [activeTab, setActiveTab] = useState<TabType>(saved?.activeTab || 'dashboard');
   const [tabHistory, setTabHistory] = useState<TabType[]>([]);
@@ -88,8 +94,8 @@ export default function App() {
   };
 
   // Users & Role Switching
-  const [users, setUsers] = useState<User[]>(DEMO_USERS);
-  const [currentUser, setCurrentUser] = useState<User>(saved?.currentUser || DEMO_USERS[0]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [currentUser, setCurrentUser] = useState<User>(LOADING_USER);
 
   // Persist session state to storage on every relevant change
   useEffect(() => {
@@ -106,16 +112,16 @@ export default function App() {
 
   // Database Connection Status
   const [dbStatus, setDbStatus] = useState<{ provider: string; connected: boolean }>({
-    provider: 'Embedded Mongo Engine',
-    connected: true
+    provider: 'Checking database…',
+    connected: false
   });
 
   // Core Data Collections
-  const [students, setStudents] = useState<Student[]>(INITIAL_STUDENTS);
-  const [payments, setPayments] = useState<FeePayment[]>(INITIAL_PAYMENTS);
-  const [grades, setGrades] = useState<GradeRecord[]>(INITIAL_GRADES);
-  const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>(INITIAL_TIMETABLE);
-  const [events, setEvents] = useState<SchoolEvent[]>(INITIAL_EVENTS);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [payments, setPayments] = useState<FeePayment[]>([]);
+  const [grades, setGrades] = useState<GradeRecord[]>([]);
+  const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>([]);
+  const [events, setEvents] = useState<SchoolEvent[]>([]);
 
   // Website CMS State
   const [websiteContent, setWebsiteContent] = useState<WebsiteContent>({
@@ -276,46 +282,54 @@ export default function App() {
     showToast(`Switched active profile to ${user.name} (${user.role.toUpperCase()}).`);
   };
 
-  // Shared data refresh function — re-fetches all collections from server
+  // Shared data refresh function — re-fetches all collections from server.
+  // The public website needs only its content; school records need a staff login.
   const refreshData = React.useCallback(async () => {
     try {
-      const [
-        fetchedUsers,
-        health,
-        fetchedStudents,
-        fetchedPayments,
-        fetchedGrades,
-        fetchedTimetable,
-        fetchedEvents,
-        fetchedCms
-      ] = await Promise.all([
-        api.getUsers().catch(() => DEMO_USERS),
-        api.getHealth().catch(() => ({ database: { connected: true, provider: 'High-Speed Database' } })),
-        api.getStudents().catch(() => null),
-        api.getPayments().catch(() => null),
-        api.getGrades().catch(() => null),
-        api.getTimetable().catch(() => null),
-        api.getEvents().catch(() => null),
-        api.getCmsContent().catch(() => null)
-      ]);
-
-      if (fetchedUsers && fetchedUsers.length > 0) setUsers(fetchedUsers);
-      if (health?.database) setDbStatus(health.database);
-      if (fetchedStudents) setStudents(fetchedStudents);
-      if (fetchedPayments) setPayments(fetchedPayments);
-      if (fetchedGrades) setGrades(fetchedGrades);
-      if (fetchedTimetable) setTimetableSlots(fetchedTimetable);
-      if (fetchedEvents) setEvents(fetchedEvents);
-      if (fetchedCms) setWebsiteContent((prev) => ({ ...prev, ...fetchedCms }));
+      const cms = await api.getCmsContent();
+      if (cms) setWebsiteContent((prev) => ({ ...prev, ...cms }));
     } catch (err) {
-      console.error('Data refresh error:', err);
+      console.error('Website content could not be loaded:', err);
     }
-  }, []);
+    if (appMode !== 'system') return;
 
-  // Initial data bootstrap on mount
+    try {
+      const [me, fetchedUsers, health, fetchedStudents, fetchedPayments, fetchedGrades, fetchedTimetable, fetchedEvents] =
+        await Promise.all([
+          api.getCurrentUser(),
+          api.getUsers(),
+          api.getHealth(),
+          api.getStudents(),
+          api.getPayments(),
+          api.getGrades(),
+          api.getTimetable(),
+          api.getEvents()
+        ]);
+      setCurrentUser(me);
+      setUsers(fetchedUsers);
+      if (health?.database) setDbStatus(health.database);
+      setStudents(fetchedStudents);
+      setPayments(fetchedPayments);
+      setGrades(fetchedGrades);
+      setTimetableSlots(fetchedTimetable);
+      setEvents(fetchedEvents);
+    } catch (err: any) {
+      setDbStatus({ provider: 'Records could not be loaded', connected: false });
+      showToast(`Error loading records: ${err.message}`);
+    }
+  }, [appMode]);
+
+  // Load on start, and again after signing in
   useEffect(() => {
     refreshData();
   }, [refreshData]);
+
+  // Send staff back to the login page when the server ends their session
+  useEffect(() => {
+    const handleExpired = () => setAppMode((mode) => (mode === 'system' ? 'login' : mode));
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+  }, []);
 
   // Re-fetch data when browser tab regains focus (catches external/server changes)
   useEffect(() => {
@@ -345,6 +359,7 @@ export default function App() {
       await refreshData();
     } catch (err: any) {
       showToast(`Error enrolling learner: ${err.message}`);
+      throw err;
     }
   };
 
@@ -392,8 +407,10 @@ export default function App() {
       const newPayment = result.payment;
       showToast(`Fee receipt #${newPayment.receiptNumber} generated for KES ${data.amount.toLocaleString()}.`);
       await refreshData();
+      return newPayment;
     } catch (err: any) {
       showToast(`Error recording fee payment: ${err.message}`);
+      throw err;
     }
   };
 
@@ -405,6 +422,7 @@ export default function App() {
       await refreshData();
     } catch (err: any) {
       showToast(`Error saving grades: ${err.message}`);
+      throw err;
     }
   };
 
@@ -416,6 +434,7 @@ export default function App() {
       await refreshData();
     } catch (err: any) {
       showToast(`Error adding timetable slot: ${err.message}`);
+      throw err;
     }
   };
 
@@ -437,6 +456,7 @@ export default function App() {
       await refreshData();
     } catch (err: any) {
       showToast(`Error adding event: ${err.message}`);
+      throw err;
     }
   };
 
@@ -459,6 +479,7 @@ export default function App() {
       await refreshData();
     } catch (err: any) {
       showToast(`Error updating event: ${err.message}`);
+      throw err;
     }
   };
 
@@ -512,7 +533,12 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onReturnToLanding={() => setAppMode('landing')}
         onLogout={() => {
-          // Clear persisted session
+          // End the session on the server, then clear it here
+          api.logout().catch(() => {});
+          sessionStorage.removeItem('auth_token');
+          setStudents([]);
+          setPayments([]);
+          setGrades([]);
           sessionStorage.removeItem(SESSION_KEY);
           localStorage.removeItem(SESSION_KEY);
           setRememberMe(false);
@@ -564,7 +590,11 @@ export default function App() {
                   transform: 'translateX(-50%)',
                 }}
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                {toastMessage.startsWith('Error') ? (
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                )}
                 <span className="break-words">{toastMessage}</span>
               </div>
             )}
@@ -581,7 +611,9 @@ export default function App() {
                 onNavigateTab={(tab) => navigateToTab(tab)}
                 onOpenNewStudentModal={() => navigateToTab('enrolment')}
                 onAddStudent={handleAddStudent}
-                onRecordPayment={handleRecordPayment}
+                onRecordPayment={async (data) => {
+                  await handleRecordPayment(data);
+                }}
               />
             )}
 
@@ -656,8 +688,8 @@ export default function App() {
               <WebsiteContentManager
                 content={websiteContent}
                 onSaveContent={async (newC) => {
-                  setWebsiteContent(newC);
                   await api.saveCmsContent(newC);
+                  setWebsiteContent(newC);
                 }}
               />
             )}

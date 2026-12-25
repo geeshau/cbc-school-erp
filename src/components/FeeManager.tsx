@@ -33,7 +33,7 @@ interface FeeManagerProps {
     paymentMethod: string;
     notes?: string;
     recordedBy: string;
-  }) => Promise<void>;
+  }) => Promise<FeePayment>;
   onDeletePayment?: (id: string) => Promise<void>;
   userRole: UserRole;
 }
@@ -279,7 +279,7 @@ export const FeeManager: React.FC<FeeManagerProps> = ({
 
     try {
       setIsSubmitting(true);
-      await onRecordPayment({
+      const payment = await onRecordPayment({
         studentId: selectedStudentId,
         amount: Number(paymentAmount),
         paymentMethod,
@@ -287,10 +287,9 @@ export const FeeManager: React.FC<FeeManagerProps> = ({
         recordedBy: 'Accounts Bursar'
       });
       setShowPaymentModal(false);
-      // Auto open newest receipt
-      if (payments.length > 0) {
-        setSelectedReceipt(payments[0]);
-      }
+      setSelectedReceipt(payment);
+    } catch {
+      // The app has already shown the error; keep the form open so nothing is lost
     } finally {
       setIsSubmitting(false);
     }

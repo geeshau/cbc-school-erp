@@ -81,6 +81,11 @@ app.use((req, res, next) => {
 });
 
 // Limit JSON body size to prevent memory exhaustion
+// Website content can include uploaded documents, so signed-in staff get a larger limit there
+app.use('/api/cms', (req: Request, res: Response, next: () => void) => {
+  if (req.method === 'GET') return next();
+  requireAuth(req, res, () => express.json({ limit: '12mb' })(req, res, next));
+});
 app.use(express.json({ limit: '100kb' }));
 
 // Ignore non-fatal WebSocket and HMR runtime errors per AI Studio environment constraints
@@ -96,47 +101,120 @@ process.on('unhandledRejection', (reason: any) => {
   console.warn('[St Andrews Kindergarten Server] Unhandled rejection:', reason);
 });
 
-// In-Memory persistent fallback state initialized with rich seed data
-let studentsStore: Student[] = [...INITIAL_STUDENTS];
-let paymentsStore: FeePayment[] = [...INITIAL_PAYMENTS];
-let gradesStore: GradeRecord[] = [...INITIAL_GRADES];
-let timetableStore: TimetableSlot[] = [...INITIAL_TIMETABLE];
-let eventsStore: SchoolEvent[] = [...INITIAL_EVENTS];
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+// Working copy of the records. In production it is filled only from MongoDB;
+// the demo records exist only for development.
+let studentsStore: Student[] = IS_PRODUCTION ? [] : [...INITIAL_STUDENTS];
+let paymentsStore: FeePayment[] = IS_PRODUCTION ? [] : [...INITIAL_PAYMENTS];
+let gradesStore: GradeRecord[] = IS_PRODUCTION ? [] : [...INITIAL_GRADES];
+let timetableStore: TimetableSlot[] = IS_PRODUCTION ? [] : [...INITIAL_TIMETABLE];
+let eventsStore: SchoolEvent[] = IS_PRODUCTION ? [] : [...INITIAL_EVENTS];
 let cmsContentStore: Record<string, any> | null = null; // null = use client defaults
 
 // MongoDB integration variables
-let mongoClient: MongoClient | null = null;
 let mongoDb: Db | null = null;
-let isMongoConnected = false;
+let isMongoConnected = false; // true once connected AND all records are loaded
+
+const COLLECTIONS = ['students', 'fees', 'grades', 'timetable', 'events'] as const;
+
+// Replace the working copy with what is actually stored in MongoDB
+async function loadRecords(db: Db) {
+  const all = (name: string, order: 1 | -1) =>
+    db.collection(name).find({}, { projection: { _id: 0 } }).sort({ _id: order }).toArray() as Promise<any[]>;
+  const [students, fees, grades, timetable, events, cms] = await Promise.all([
+    all('students', -1),
+    all('fees', -1),
+    all('grades', 1),
+    all('timetable', 1),
+    all('events', 1),
+    db.collection('cms').findOne({ _key: 'website_content' }, { projection: { _id: 0, _key: 0 } })
+  ]);
+  studentsStore = students;
+  paymentsStore = fees;
+  gradesStore = grades;
+  timetableStore = timetable;
+  eventsStore = events;
+  cmsContentStore = cms;
+}
+
+// Staff accounts live in MongoDB so password changes survive a restart.
+// The STAFF1_/STAFF2_ variables only create an account that does not exist yet.
+async function loadStaff(db: Db) {
+  const staff = db.collection('staff');
+  await staff.createIndex({ userId: 1 }, { unique: true });
+  for (const account of staffAccounts) {
+    await staff.updateOne({ userId: account.userId }, { $setOnInsert: { ...account } }, { upsert: true });
+  }
+  staffAccounts = (await staff.find({}, { projection: { _id: 0 } }).toArray()) as any[];
+}
 
 async function initMongoDB() {
   const uri = process.env.MONGODB_URI;
-  if (!uri || uri.includes('localhost') || uri.includes('MY_MONGODB_URI')) {
-    console.log('[Database] MONGODB_URI not pointing to remote cluster; using embedded high-speed school store.');
+  if (!uri || uri.includes('MY_MONGODB_URI')) {
+    console.log(IS_PRODUCTION
+      ? '[Database] MONGODB_URI is not set: staff login and school records are unavailable.'
+      : '[Database] MONGODB_URI is not set: using demo records in memory.');
     return;
   }
 
-  try {
-    mongoClient = new MongoClient(uri, { serverSelectionTimeoutMS: 3000 });
-    await mongoClient.connect();
-    mongoDb = mongoClient.db('school_management');
-    isMongoConnected = true;
-    console.log('[Database] Successfully connected to MongoDB cluster.');
+  const client = new MongoClient(uri, {
+    serverSelectionTimeoutMS: 3000,
+    socketTimeoutMS: 15000,
+    ignoreUndefined: true
+  });
+  while (!isMongoConnected) {
+    try {
+      await client.connect();
+      const db = client.db(); // the database named in MONGODB_URI
+      await Promise.all(COLLECTIONS.map(name => db.collection(name).createIndex({ id: 1 }, { unique: true })));
 
-    // Seed demo records if empty, but never into a production database
-    const studentsCol = mongoDb.collection('students');
-    const count = await studentsCol.countDocuments();
-    if (count === 0 && process.env.NODE_ENV !== 'production') {
-      await studentsCol.insertMany(INITIAL_STUDENTS as any);
-      await mongoDb.collection('fees').insertMany(INITIAL_PAYMENTS as any);
-      await mongoDb.collection('grades').insertMany(INITIAL_GRADES as any);
-      await mongoDb.collection('timetable').insertMany(INITIAL_TIMETABLE as any);
-      console.log('[Database] Seeded initial collections into MongoDB.');
+      if (!IS_PRODUCTION && (await db.collection('students').countDocuments()) === 0) {
+        const demo = { students: studentsStore, fees: paymentsStore, grades: gradesStore, timetable: timetableStore, events: eventsStore };
+        for (const name of COLLECTIONS) {
+          await db.collection(name).deleteMany({});
+          await db.collection(name).insertMany(demo[name].map(record => ({ ...record })));
+        }
+        console.log('[Database] Seeded demo records for development.');
+      }
+
+      await loadStaff(db);
+      await loadRecords(db);
+      mongoDb = db;
+      isMongoConnected = true;
+      console.log(`[Database] Connected to MongoDB and loaded ${studentsStore.length} students.`);
+    } catch (err: any) {
+      console.warn('[Database] MongoDB is not available:', err?.message);
+      if (!IS_PRODUCTION) return; // development carries on with demo records
+      await new Promise(resolve => setTimeout(resolve, 10000));
     }
-  } catch (err) {
-    console.warn('[Database] MongoDB connection attempt timed out or failed; safely operating with in-memory persistence.', err);
-    isMongoConnected = false;
   }
+}
+
+// Runs a database write. Throws if it was not confirmed, so callers must
+// change the working copy only after this returns.
+async function save(write: (db: Db) => Promise<unknown>) {
+  if (mongoDb) {
+    await write(mongoDb);
+  } else if (IS_PRODUCTION) {
+    throw new Error('Database is not connected');
+  }
+}
+
+type Handler = (req: Request, res: Response) => unknown;
+
+// Changes run one at a time, so two staff members saving together cannot
+// overwrite each other's balances. Errors reach the API error handler.
+let writeQueue: Promise<unknown> = Promise.resolve();
+function writeRoute(handler: Handler) {
+  return (req: Request, res: Response, next: (err?: unknown) => void) => {
+    const run = writeQueue.then(() => handler(req, res));
+    writeQueue = run.catch(async () => {
+      // A failed write may have been partly applied: go back to what is stored
+      if (mongoDb) await loadRecords(mongoDb).catch(() => {});
+    });
+    run.catch(next);
+  };
 }
 
 // -------------------------------------------------------------
@@ -144,16 +222,18 @@ async function initMongoDB() {
 // -------------------------------------------------------------
 
 // System Health & Database Status
-app.get('/api/health', (req: Request, res: Response) => {
+app.get('/api/health', async (req: Request, res: Response) => {
+  let connected = false;
+  if (mongoDb) {
+    connected = await mongoDb.command({ ping: 1 }).then(() => true, () => false);
+  }
   res.json({
     status: 'online',
     appName: 'PCEA St Andrews Kindergarten SMS',
     timestamp: new Date().toISOString(),
     database: {
-      provider: isMongoConnected ? 'MongoDB (Connected)' : 'Local High-Speed School Database (Embedded)',
-      connected: isMongoConnected,
-      totalLearners: studentsStore.length,
-      timetableSlots: timetableStore.length
+      provider: connected ? 'MongoDB (Connected)' : 'Database not connected',
+      connected
     }
   });
 });
@@ -217,8 +297,9 @@ function requireAuth(req: Request, res: Response, next: () => void) {
   const session = token ? activeSessions.get(token) : undefined;
   if (!session || session.expiresAt < Date.now()) {
     if (token) activeSessions.delete(token);
-    return res.status(401).json({ error: 'Authentication required.' });
+    return res.status(401).json({ error: 'Your session has expired. Please log in again.' });
   }
+  res.locals.userId = session.userId;
   next();
 }
 
@@ -252,12 +333,23 @@ function recordLoginFailure(key: string) {
 }
 
 // Users / Auth endpoints
+app.get('/api/auth/me', requireAuth, (req: Request, res: Response) => {
+  const user = DEMO_USERS.find(u => u.id === res.locals.userId);
+  if (!user) return res.status(404).json({ error: 'User profile not found.' });
+  res.json(user);
+});
+
+app.post('/api/auth/logout', requireAuth, (req: Request, res: Response) => {
+  activeSessions.delete((req.headers.authorization || '').slice(7));
+  res.json({ message: 'Logged out.' });
+});
+
 // Returns only non-sensitive profile fields; no account credentials are exposed.
 app.get('/api/users', requireAuth, (req: Request, res: Response) => {
   res.json(DEMO_USERS);
 });
 
-// Students endpoint: now requires authentication and returns only public fields to prevent data leakage
+// Students endpoint: requires a staff login
 app.get('/api/students', requireAuth, (req: Request, res: Response) => {
   const { grade, status, search } = req.query;
   let result = [...studentsStore];
@@ -279,26 +371,15 @@ app.get('/api/students', requireAuth, (req: Request, res: Response) => {
     );
   }
 
-  // ✅ SECURITY FIX: Return only public fields (no medical notes, guardian contact, fees)
-  const safeSummary = result.map(s => ({
-    id: s.id,
-    firstName: s.firstName,
-    lastName: s.lastName,
-    admissionNumber: s.admissionNumber,
-    grade: s.grade,
-    stream: s.stream,
-    status: s.status,
-    enrollmentDate: s.enrollmentDate,
-    gender: s.gender,
-    dateOfBirth: s.dateOfBirth,
-    performanceIndex: s.performanceIndex
-    // ❌ Intentionally excluded: medicalNotes, guardianPhone, guardianEmail, emergencyContact, address, feeBalance
-  }));
-
-  res.json(safeSummary);
+  // Signed-in staff only. The fee, enrolment and report pages need the full record.
+  res.json(result);
 });
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
+  if (IS_PRODUCTION && !isMongoConnected) {
+    return res.status(503).json({ error: 'Staff login is temporarily unavailable. Please try again later.' });
+  }
+
   const key = clientKey(req);
   if (isLoginBlocked(key)) {
     return res.status(429).json({ error: 'Too many failed attempts. Please try again in 15 minutes.' });
@@ -332,7 +413,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 });
 
 // Password change requires a valid session AND the current password
-app.post('/api/auth/change-password', requireAuth, (req: Request, res: Response) => {
+app.post('/api/auth/change-password', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { email, currentPassword, newPassword } = req.body || {};
   if (typeof email !== 'string' || typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
     return res.status(400).json({ error: 'Email, current password, and new password are required.' });
@@ -353,9 +434,11 @@ app.post('/api/auth/change-password', requireAuth, (req: Request, res: Response)
     return res.status(400).json({ error: 'New password must be at least 12 characters.' });
   }
 
-  account.passwordHash = hashPassword(newPassword);
+  const passwordHash = hashPassword(newPassword);
+  await save(db => db.collection('staff').updateOne({ userId: account.userId }, { $set: { passwordHash } }));
+  account.passwordHash = passwordHash;
   res.json({ message: 'Password updated successfully.' });
-});
+}));
 
 // Get full student record including sensitive fields (admin/staff only)
 app.get('/api/students/:id/full', requireAuth, (req: Request, res: Response) => {
@@ -384,11 +467,18 @@ app.get('/api/students/:id/contacts', requireAuth, (req: Request, res: Response)
   });
 });
 
-app.post('/api/students', requireAuth, (req: Request, res: Response) => {
+app.post('/api/students', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const body = req.body;
+  if (![body.firstName, body.lastName, body.guardianName].every(v => typeof v === 'string' && v.trim())) {
+    return res.status(400).json({ error: 'Learner first name, last name and guardian name are required.' });
+  }
+  const admissionNumber = String(body.admissionNumber || `ADM-2026-${Math.floor(1000 + Math.random() * 9000)}`).trim();
+  if (studentsStore.some(s => s.admissionNumber.toLowerCase() === admissionNumber.toLowerCase())) {
+    return res.status(409).json({ error: `Admission number ${admissionNumber} is already in use.` });
+  }
   const newStudent: Student = {
-    id: `std_${Date.now()}`,
-    admissionNumber: body.admissionNumber || `ADM-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+    id: `std_${crypto.randomUUID()}`,
+    admissionNumber,
     firstName: body.firstName,
     lastName: body.lastName,
     gender: body.gender || 'Male',
@@ -410,15 +500,11 @@ app.post('/api/students', requireAuth, (req: Request, res: Response) => {
     performanceIndex: 100
   };
 
+  await save(db => db.collection('students').insertOne({ ...newStudent }));
   studentsStore.unshift(newStudent);
 
-  // Sync with MongoDB if connected
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('students').insertOne(newStudent).catch(console.error);
-  }
-
   res.status(201).json(newStudent);
-});
+}));
 
 // ✅ IDOR FIX: Whitelist of updatable fields (prevent injection of admin flags, etc.)
 const STUDENT_UPDATABLE_FIELDS = [
@@ -427,7 +513,7 @@ const STUDENT_UPDATABLE_FIELDS = [
   'address', 'emergencyContact', 'medicalNotes', 'enrollmentDate'
 ];
 
-app.put('/api/students/:id', requireAuth, (req: Request, res: Response) => {
+app.put('/api/students/:id', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { id } = req.params;
   const index = studentsStore.findIndex(s => s.id === id);
   if (index === -1) {
@@ -442,35 +528,35 @@ app.put('/api/students/:id', requireAuth, (req: Request, res: Response) => {
     }
   }
 
-  studentsStore[index] = { ...studentsStore[index], ...updates };
-
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('students').updateOne({ id }, { $set: updates }).catch(console.error);
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({ error: 'Nothing to update.' });
   }
 
-  res.json(studentsStore[index]);
-});
+  await save(db => db.collection('students').updateOne({ id }, { $set: updates }));
+  studentsStore[index] = { ...studentsStore[index], ...updates };
 
-app.delete('/api/students/:id', requireAuth, (req: Request, res: Response) => {
+  res.json(studentsStore[index]);
+}));
+
+app.delete('/api/students/:id', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { id } = req.params;
   const index = studentsStore.findIndex(s => s.id === id);
   if (index === -1) {
     return res.status(404).json({ error: 'Student not found' });
   }
 
+  // The student goes last, so a failed attempt can simply be repeated
+  await save(async db => {
+    await db.collection('fees').deleteMany({ studentId: id });
+    await db.collection('grades').deleteMany({ studentId: id });
+    await db.collection('students').deleteOne({ id });
+  });
   studentsStore = studentsStore.filter(s => s.id !== id);
-  // Also remove related payments and grades
   paymentsStore = paymentsStore.filter(p => p.studentId !== id);
   gradesStore = gradesStore.filter(g => g.studentId !== id);
 
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('students').deleteOne({ id }).catch(console.error);
-    mongoDb.collection('fees').deleteMany({ studentId: id }).catch(console.error);
-    mongoDb.collection('grades').deleteMany({ studentId: id }).catch(console.error);
-  }
-
   res.json({ message: 'Student and related records removed' });
-});
+}));
 
 // Fees Management
 app.get('/api/fees/payments', requireAuth, (req: Request, res: Response) => {
@@ -518,7 +604,7 @@ app.get('/api/fees/summary', requireAuth, (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/fees/payments', requireAuth, (req: Request, res: Response) => {
+app.post('/api/fees/payments', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { studentId, amount, paymentMethod, notes, recordedBy } = req.body;
   const student = studentsStore.find(s => s.id === studentId);
   if (!student) {
@@ -526,8 +612,13 @@ app.post('/api/fees/payments', requireAuth, (req: Request, res: Response) => {
   }
 
   const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    return res.status(400).json({ error: 'Payment amount must be greater than zero.' });
+  }
+  // One above the highest number used, so a deleted payment never causes a duplicate receipt
+  const lastReceipt = paymentsStore.reduce((max, p) => Math.max(max, Number(p.receiptNumber.split('-').pop()) || 0), 100);
   const newPayment: FeePayment = {
-    id: `pay_${Date.now()}`,
+    id: `pay_${crypto.randomUUID()}`,
     studentId,
     studentName: `${student.firstName} ${student.lastName}`,
     admissionNumber: student.admissionNumber,
@@ -535,31 +626,31 @@ app.post('/api/fees/payments', requireAuth, (req: Request, res: Response) => {
     amount: numericAmount,
     paymentDate: new Date().toISOString().split('T')[0],
     paymentMethod: paymentMethod || 'Mobile Money',
-    receiptNumber: `REC-2026-${Math.floor(100 + paymentsStore.length + 1)}`,
+    receiptNumber: `REC-2026-${lastReceipt + 1}`,
     term: 'Term 1 - 2026',
     academicYear: '2026',
     recordedBy: recordedBy || 'Bursar Office',
     notes: notes || 'Tuition and fees installment'
   };
 
-  // Update student balances
-  student.totalFeesPaid += numericAmount;
-  student.feeBalance = Math.max(0, student.totalFeesBilled - student.totalFeesPaid);
-
+  const totalFeesPaid = student.totalFeesPaid + numericAmount;
+  const feeBalance = Math.max(0, student.totalFeesBilled - totalFeesPaid);
+  await save(async db => {
+    await db.collection('fees').insertOne({ ...newPayment });
+    try {
+      await db.collection('students').updateOne({ id: studentId }, { $set: { totalFeesPaid, feeBalance } });
+    } catch (err) {
+      await db.collection('fees').deleteOne({ id: newPayment.id }).catch(() => {});
+      throw err;
+    }
+  });
+  Object.assign(student, { totalFeesPaid, feeBalance });
   paymentsStore.unshift(newPayment);
 
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('fees').insertOne(newPayment).catch(console.error);
-    mongoDb.collection('students').updateOne(
-      { id: studentId },
-      { $set: { totalFeesPaid: student.totalFeesPaid, feeBalance: student.feeBalance } }
-    ).catch(console.error);
-  }
-
   res.status(201).json({ payment: newPayment, updatedStudent: student });
-});
+}));
 
-app.delete('/api/fees/payments/:id', requireAuth, (req: Request, res: Response) => {
+app.delete('/api/fees/payments/:id', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { id } = req.params;
   const index = paymentsStore.findIndex(p => p.id === id);
   if (index === -1) {
@@ -569,25 +660,23 @@ app.delete('/api/fees/payments/:id', requireAuth, (req: Request, res: Response) 
   // Reverse the payment's effect on the student balance
   const payment = paymentsStore[index];
   const student = studentsStore.find(s => s.id === payment.studentId);
-  if (student) {
-    student.totalFeesPaid = Math.max(0, student.totalFeesPaid - payment.amount);
-    student.feeBalance = Math.max(0, student.totalFeesBilled - student.totalFeesPaid);
-  }
-
+  const before = student && { totalFeesPaid: student.totalFeesPaid, feeBalance: student.feeBalance };
+  const totalFeesPaid = student ? Math.max(0, student.totalFeesPaid - payment.amount) : 0;
+  const after = student && { totalFeesPaid, feeBalance: Math.max(0, student.totalFeesBilled - totalFeesPaid) };
+  await save(async db => {
+    if (student) await db.collection('students').updateOne({ id: student.id }, { $set: after });
+    try {
+      await db.collection('fees').deleteOne({ id });
+    } catch (err) {
+      if (student) await db.collection('students').updateOne({ id: student.id }, { $set: before }).catch(() => {});
+      throw err;
+    }
+  });
+  if (student) Object.assign(student, after);
   paymentsStore = paymentsStore.filter(p => p.id !== id);
 
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('fees').deleteOne({ id }).catch(console.error);
-    if (student) {
-      mongoDb.collection('students').updateOne(
-        { id: student.id },
-        { $set: { totalFeesPaid: student.totalFeesPaid, feeBalance: student.feeBalance } }
-      ).catch(console.error);
-    }
-  }
-
   res.json({ message: 'Payment removed', updatedStudent: student || null });
-});
+}));
 
 app.get('/api/fees/statement/:studentId', requireAuth, (req: Request, res: Response) => {
   const { studentId } = req.params;
@@ -638,15 +727,26 @@ app.get('/api/grades', requireAuth, (req: Request, res: Response) => {
   res.json(results);
 });
 
-app.post('/api/grades/batch', requireAuth, (req: Request, res: Response) => {
+app.post('/api/grades/batch', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { updates } = req.body; // array of GradeRecord items
   if (!Array.isArray(updates)) {
     return res.status(400).json({ error: 'Updates must be an array' });
   }
 
-  updates.forEach(upd => {
-    const existingIndex = gradesStore.findIndex(
-      g => g.studentId === upd.studentId && g.subject === upd.subject && g.assessmentType === upd.assessmentType
+  if (!updates.every(u => u && u.studentId && u.subject && u.score !== '' && u.score !== null && Number(u.score) >= 0 && Number(u.score) <= 100)) {
+    return res.status(400).json({ error: 'Every mark needs a learner, a subject and a score from 0 to 100.' });
+  }
+
+  const records = updates.map(upd => {
+    const term = upd.term || 'Term 1';
+    const assessmentType = upd.assessmentType || 'End-Term';
+    const existing = gradesStore.find(
+      g =>
+        g.studentId === upd.studentId &&
+        g.subject === upd.subject &&
+        g.assessmentType === assessmentType &&
+        g.term === term &&
+        g.academicYear === '2026'
     );
 
     const score = Number(upd.score);
@@ -671,15 +771,15 @@ app.post('/api/grades/batch', requireAuth, (req: Request, res: Response) => {
     }
 
     const record: GradeRecord = {
-      id: upd.id || `grd_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: existing?.id || `grd_${crypto.randomUUID()}`,
       studentId: upd.studentId,
       studentName: upd.studentName,
       admissionNumber: upd.admissionNumber,
       grade: upd.grade,
       subject: upd.subject,
-      term: upd.term || 'Term 1',
+      term,
       academicYear: '2026',
-      assessmentType: upd.assessmentType || 'End-Term',
+      assessmentType,
       score,
       maxScore: 100,
       percentage: score,
@@ -689,27 +789,33 @@ app.post('/api/grades/batch', requireAuth, (req: Request, res: Response) => {
       updatedAt: new Date().toISOString().split('T')[0]
     };
 
-    if (existingIndex >= 0) {
-      gradesStore[existingIndex] = record;
-    } else {
-      gradesStore.push(record);
-    }
+    return record;
   });
 
-  res.json({ message: 'Grades saved successfully', count: updates.length });
-});
-
-
-app.delete('/api/grades/:id', requireAuth, (req: Request, res: Response) => {
-  const { id } = req.params;
-  gradesStore = gradesStore.filter(g => g.id !== id);
-
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('grades').deleteOne({ id }).catch(console.error);
+  if (records.length > 0) {
+    await save(db =>
+      db.collection('grades').bulkWrite(
+        records.map(record => ({ replaceOne: { filter: { id: record.id }, replacement: { ...record }, upsert: true } }))
+      )
+    );
+  }
+  for (const record of records) {
+    const index = gradesStore.findIndex(g => g.id === record.id);
+    if (index >= 0) gradesStore[index] = record;
+    else gradesStore.push(record);
   }
 
+  res.json({ message: 'Grades saved successfully', count: updates.length });
+}));
+
+
+app.delete('/api/grades/:id', requireAuth, writeRoute(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  await save(db => db.collection('grades').deleteOne({ id }));
+  gradesStore = gradesStore.filter(g => g.id !== id);
+
   res.json({ message: 'Grade record removed' });
-});
+}));
 
 // Timetable Scheduling
 app.get('/api/timetable', requireAuth, (req: Request, res: Response) => {
@@ -726,9 +832,9 @@ app.get('/api/timetable', requireAuth, (req: Request, res: Response) => {
   res.json(result);
 });
 
-app.post('/api/timetable', requireAuth, (req: Request, res: Response) => {
+app.post('/api/timetable', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const slot: TimetableSlot = {
-    id: `tt_${Date.now()}`,
+    id: `tt_${crypto.randomUUID()}`,
     dayOfWeek: req.body.dayOfWeek,
     periodIndex: Number(req.body.periodIndex),
     periodName: req.body.periodName || `Period ${req.body.periodIndex}`,
@@ -781,15 +887,17 @@ app.post('/api/timetable', requireAuth, (req: Request, res: Response) => {
     return res.status(409).json({ error: alertMessage });
   }
 
+  await save(db => db.collection('timetable').insertOne({ ...slot }));
   timetableStore.push(slot);
   res.status(201).json(slot);
-});
+}));
 
-app.delete('/api/timetable/:id', requireAuth, (req: Request, res: Response) => {
+app.delete('/api/timetable/:id', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { id } = req.params;
+  await save(db => db.collection('timetable').deleteOne({ id }));
   timetableStore = timetableStore.filter(t => t.id !== id);
   res.json({ message: 'Timetable slot removed' });
-});
+}));
 
 // -------------------------------------------------------------
 // School Calendar / Events endpoints
@@ -812,7 +920,7 @@ app.get('/api/events', (req: Request, res: Response) => {
   res.json(result);
 });
 
-app.post('/api/events', requireAuth, (req: Request, res: Response) => {
+app.post('/api/events', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const body = req.body || {};
 
   if (!body.title || !body.startDate) {
@@ -820,7 +928,7 @@ app.post('/api/events', requireAuth, (req: Request, res: Response) => {
   }
 
   const newEvent: SchoolEvent = {
-    id: `evt_${Date.now()}`,
+    id: `evt_${crypto.randomUUID()}`,
     title: body.title,
     description: body.description || '',
     category: body.category || 'General',
@@ -834,41 +942,36 @@ app.post('/api/events', requireAuth, (req: Request, res: Response) => {
     googleCalendarId: body.googleCalendarId || undefined
   };
 
+  await save(db => db.collection('events').insertOne({ ...newEvent }));
   eventsStore.push(newEvent);
 
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('events').insertOne(newEvent as any).catch(console.error);
-  }
-
   res.status(201).json(newEvent);
-});
+}));
 
-app.put('/api/events/:id', requireAuth, (req: Request, res: Response) => {
+app.put('/api/events/:id', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { id } = req.params;
   const index = eventsStore.findIndex(e => e.id === id);
   if (index === -1) {
     return res.status(404).json({ error: 'Event not found' });
   }
 
-  eventsStore[index] = { ...eventsStore[index], ...req.body, id };
-
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('events').updateOne({ id }, { $set: eventsStore[index] }).catch(console.error);
+  const updated: SchoolEvent = { ...eventsStore[index] };
+  for (const field of ['title', 'description', 'category', 'startDate', 'endDate', 'startTime', 'endTime', 'location', 'allDay', 'googleCalendarId']) {
+    if (field in req.body) (updated as any)[field] = req.body[field];
   }
+  await save(db => db.collection('events').replaceOne({ id }, { ...updated }));
+  eventsStore[index] = updated;
 
   res.json(eventsStore[index]);
-});
+}));
 
-app.delete('/api/events/:id', requireAuth, (req: Request, res: Response) => {
+app.delete('/api/events/:id', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const { id } = req.params;
+  await save(db => db.collection('events').deleteOne({ id }));
   eventsStore = eventsStore.filter(e => e.id !== id);
 
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('events').deleteOne({ id }).catch(console.error);
-  }
-
   res.json({ message: 'Event removed' });
-});
+}));
 
 // ✅ Helper: Sanitize text content to prevent XSS
 function sanitizeTextContent(text: string | undefined): string | undefined {
@@ -903,23 +1006,10 @@ function sanitizeFeedback(comments: any[] | undefined): any[] | undefined {
 
 // ----- Website CMS Content Endpoints -----
 app.get('/api/cms', (req: Request, res: Response) => {
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('cms').findOne({ _key: 'website_content' })
-      .then((doc) => {
-        if (doc) {
-          const { _id, _key, ...content } = doc;
-          return res.json(content);
-        }
-        // No saved CMS content yet — return empty so client uses defaults
-        return res.json(cmsContentStore || {});
-      })
-      .catch(() => res.json(cmsContentStore || {}));
-    return;
-  }
   res.json(cmsContentStore || {});
 });
 
-app.post('/api/cms', requireAuth, (req: Request, res: Response) => {
+app.post('/api/cms', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const content = req.body;
   if (!content || typeof content !== 'object') {
     return res.status(400).json({ error: 'Invalid CMS content.' });
@@ -940,21 +1030,20 @@ app.post('/api/cms', requireAuth, (req: Request, res: Response) => {
     altEmail: sanitizeTextContent(content.altEmail)
   };
 
-  cmsContentStore = { ...sanitizedContent };
-
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('cms').updateOne(
+  await save(db =>
+    db.collection('cms').updateOne(
       { _key: 'website_content' },
       { $set: { ...sanitizedContent, _key: 'website_content', updatedAt: new Date().toISOString() } },
       { upsert: true }
-    ).catch(console.error);
-  }
+    )
+  );
+  cmsContentStore = { ...sanitizedContent };
 
   res.json({ message: 'Website content saved and published successfully.', content: cmsContentStore });
-});
+}));
 
 // Partial CMS update — merges only the provided fields
-app.patch('/api/cms', requireAuth, (req: Request, res: Response) => {
+app.patch('/api/cms', requireAuth, writeRoute(async (req: Request, res: Response) => {
   const updates = req.body;
   if (!updates || typeof updates !== 'object') {
     return res.status(400).json({ error: 'Invalid CMS content.' });
@@ -974,18 +1063,19 @@ app.patch('/api/cms', requireAuth, (req: Request, res: Response) => {
     altEmail: updates.altEmail ? sanitizeTextContent(updates.altEmail) : undefined
   };
 
-  cmsContentStore = { ...(cmsContentStore || {}), ...sanitizedUpdates };
-
-  if (isMongoConnected && mongoDb) {
-    mongoDb.collection('cms').updateOne(
+  // Leave out untouched fields, so a partial update cannot blank the others
+  const changes = Object.fromEntries(Object.entries(sanitizedUpdates).filter(([, value]) => value !== undefined));
+  await save(db =>
+    db.collection('cms').updateOne(
       { _key: 'website_content' },
-      { $set: { ...sanitizedUpdates, _key: 'website_content', updatedAt: new Date().toISOString() } },
+      { $set: { ...changes, _key: 'website_content', updatedAt: new Date().toISOString() } },
       { upsert: true }
-    ).catch(console.error);
-  }
+    )
+  );
+  cmsContentStore = { ...(cmsContentStore || {}), ...changes };
 
   res.json({ message: 'Website section updated successfully.', content: cmsContentStore });
-});
+}));
 
 // Non-Technical Specification Document API
 app.get('/api/specification', (req: Request, res: Response) => {
@@ -999,6 +1089,19 @@ app.get('/api/specification', (req: Request, res: Response) => {
   } catch (err) {
     res.status(500).json({ error: 'Unable to read specification document' });
   }
+});
+
+// Unknown API addresses, then errors. A failed save is always reported as a failure.
+app.use('/api', (req: Request, res: Response) => {
+  res.status(404).json({ error: 'Not found.' });
+});
+app.use('/api', (err: any, req: Request, res: Response, next: (err?: unknown) => void) => {
+  if (res.headersSent) return next(err);
+  const status = err?.status || err?.statusCode;
+  if (status === 413) return res.status(413).json({ error: 'That is too large to save. Remove or shrink some uploads.' });
+  if (status >= 400 && status < 500) return res.status(status).json({ error: 'Invalid request.' });
+  console.error('[Database] Request failed:', req.method, req.path, err?.message);
+  res.status(503).json({ error: 'The database did not confirm this, so it may not have been saved. Please check and try again.' });
 });
 
 // -------------------------------------------------------------

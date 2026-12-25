@@ -37,7 +37,7 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
 
   // Local editable state for current class students
   const [localScores, setLocalScores] = useState<
-    Record<string, { score: number; remarks: string; recordId?: string }>
+    Record<string, { score: number | null; remarks: string; recordId?: string }>
   >({});
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -49,14 +49,15 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
 
   // Sync with loaded grades
   useEffect(() => {
-    const scoreMap: Record<string, { score: number; remarks: string; recordId?: string }> = {};
+    const scoreMap: Record<string, { score: number | null; remarks: string; recordId?: string }> = {};
 
     classStudents.forEach((student) => {
       const match = grades.find(
         (g) =>
           g.studentId === student.id &&
           g.subject.toLowerCase() === selectedSubject.toLowerCase() &&
-          g.assessmentType === selectedAssessment
+          g.assessmentType === selectedAssessment &&
+          g.term === selectedTerm
       );
 
       if (match) {
@@ -66,16 +67,13 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
           recordId: match.id
         };
       } else {
-        // Default initial entry
-        scoreMap[student.id] = {
-          score: 70,
-          remarks: 'Good progress and consistent class effort.'
-        };
+        // No mark yet: leave it blank, so it is never saved as a real one
+        scoreMap[student.id] = { score: null, remarks: '' };
       }
     });
 
     setLocalScores(scoreMap);
-  }, [selectedGrade, selectedSubject, selectedAssessment, grades]);
+  }, [selectedGrade, selectedSubject, selectedAssessment, selectedTerm, grades, students]);
 
   const calculateGrade = (score: number): { grade: LetterGrade; label: string; color: string } => {
     if (score >= 80) return { grade: 'A', label: 'Distinction (80-100%)', color: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300 dark:border-emerald-700' };
@@ -86,10 +84,11 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
   };
 
   const handleScoreChange = (studentId: string, value: string) => {
-    const num = Math.max(0, Math.min(100, Number(value) || 0));
+    const num = value === '' ? null : Math.max(0, Math.min(100, Number(value) || 0));
     setLocalScores((prev) => {
       let smartRemark = prev[studentId]?.remarks || '';
-      if (num >= 80) smartRemark = 'Outstanding grasp of complex concepts.';
+      if (num === null) smartRemark = '';
+      else if (num >= 80) smartRemark = 'Outstanding grasp of complex concepts.';
       else if (num >= 70) smartRemark = 'Strong conceptual understanding and application.';
       else if (num >= 60) smartRemark = 'Satisfactory performance; needs extra practice.';
       else if (num >= 50) smartRemark = 'Borderline pass; encourage regular revision.';
@@ -121,8 +120,10 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
   const handleSaveAll = async () => {
     try {
       setIsSaving(true);
-      const updates: Partial<GradeRecord>[] = classStudents.map((student) => {
-        const item = localScores[student.id] || { score: 70, remarks: 'Good work' };
+      const updates: Partial<GradeRecord>[] = classStudents
+        .filter((student) => typeof localScores[student.id]?.score === 'number')
+        .map((student) => {
+        const item = localScores[student.id];
         const { grade } = calculateGrade(item.score);
         return {
           id: item.recordId,
@@ -142,16 +143,21 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
         };
       });
 
+      if (updates.length === 0) return;
       await onSaveGrades(updates);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 4000);
+    } catch {
+      // The app has already shown the error
     } finally {
       setIsSaving(false);
     }
   };
 
   // Performance calculations
-  const scoresArray = classStudents.map((s) => localScores[s.id]?.score || 0);
+  const scoresArray = classStudents
+    .map((s) => localScores[s.id]?.score)
+    .filter((score) => typeof score === 'number');
   const classAvg =
     scoresArray.length > 0
       ? (scoresArray.reduce((a, b) => a + b, 0) / scoresArray.length).toFixed(1)
@@ -354,8 +360,8 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-brand-900">
               {classStudents.map((student) => {
-                const item = localScores[student.id] || { score: 70, remarks: '' };
-                const gradeInfo = calculateGrade(item.score);
+                const item = localScores[student.id] || { score: null, remarks: '' };
+                const gradeInfo = item.score === null ? null : calculateGrade(item.score);
 
                 return (
                   <tr key={student.id} className="hover:bg-slate-50/70 dark:hover:bg-brand-900/40 transition-colors">
@@ -371,7 +377,7 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
                           type="number"
                           min="0"
                           max="100"
-                          value={item.score}
+                          value={item.score ?? ''}
                           onChange={(e) => handleScoreChange(student.id, e.target.value)}
                           className="w-16 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 font-bold text-slate-900 dark:text-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-center text-sm"
                         />
@@ -379,11 +385,15 @@ export const GradingTracker: React.FC<GradingTrackerProps> = ({
                       </div>
                     </td>
                     <td data-label="Letter Grade" className="py-3 px-4">
-                      <span
-                        className={`inline-block px-2.5 py-1 rounded-lg text-xs font-black border ${gradeInfo.color}`}
-                      >
-                        Grade {gradeInfo.grade}
-                      </span>
+                      {gradeInfo ? (
+                        <span
+                          className={`inline-block px-2.5 py-1 rounded-lg text-xs font-black border ${gradeInfo.color}`}
+                        >
+                          Grade {gradeInfo.grade}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 dark:text-slate-500">Not marked</span>
+                      )}
                     </td>
                     <td data-label="Teacher's Remarks" className="py-3 px-4">
                       <input
