@@ -46,7 +46,7 @@ export const api = {
   }): Promise<FeePayment[]> {
     try {
       const query = new URLSearchParams(params as any).toString();
-      const res = await fetch(`/api/fees/payments?${query}`);
+      const res = await fetch(`/api/fees/payments?${query}`, { headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
 
@@ -150,7 +150,7 @@ export const api = {
 
   async getFeeSummary(): Promise<any> {
     try {
-      const res = await fetch('/api/fees/summary');
+      const res = await fetch('/api/fees/summary', { headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
     return {
@@ -201,7 +201,7 @@ export const api = {
   async getGrades(params?: { grade?: string; subject?: string; term?: string }): Promise<GradeRecord[]> {
     try {
       const query = new URLSearchParams(params as any).toString();
-      const res = await fetch(`/api/grades?${query}`);
+      const res = await fetch(`/api/grades?${query}`, { headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
     return INITIAL_GRADES;
@@ -222,7 +222,7 @@ export const api = {
   async getTimetable(params?: { grade?: string; teacherId?: string }): Promise<TimetableSlot[]> {
     try {
       const query = new URLSearchParams(params as any).toString();
-      const res = await fetch(`/api/timetable?${query}`);
+      const res = await fetch(`/api/timetable?${query}`, { headers: getAuthHeaders() });
       if (res.ok) return await res.json();
     } catch (_) {}
     return INITIAL_TIMETABLE;
@@ -273,7 +273,7 @@ export const api = {
     try {
       const res = await fetch('/api/events', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(event)
       });
       if (res.ok) return await res.json();

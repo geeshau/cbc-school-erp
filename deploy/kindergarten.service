@@ -1,0 +1,26 @@
+# /etc/systemd/system/kindergarten.service
+# Runs the production build as an unprivileged user with read-only access to its files.
+# Setup: useradd --system --shell /usr/sbin/nologin kindergarten
+[Unit]
+Description=PCEA St Andrews Kindergarten
+After=network.target mongod.service
+
+[Service]
+User=kindergarten
+Group=kindergarten
+WorkingDirectory=/srv/kindergarten
+# Root-owned, mode 600. Never keep it in the web folder.
+EnvironmentFile=/etc/kindergarten.env
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=5005
+ExecStart=/usr/bin/node dist-server/server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

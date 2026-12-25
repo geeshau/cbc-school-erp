@@ -5,7 +5,6 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import crypto from 'crypto';
 import { MongoClient, Db } from 'mongodb';
-import { createServer as createViteServer } from 'vite';
 import DOMPurify from 'isomorphic-dompurify';
 
 import {
@@ -32,7 +31,11 @@ const currentDirname = typeof __dirname !== 'undefined'
   : path.dirname(currentFilename);
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
+// Loopback by default: only the reverse proxy on this machine can reach the app.
+const HOST = process.env.HOST || '127.0.0.1';
 const app = express();
+// Trust X-Forwarded-For only from a proxy on this machine, so req.ip is the real visitor.
+app.set('trust proxy', 'loopback');
 
 // Explicitly register correct MIME types for JavaScript, WASM, and stylesheet modules
 if (express.static?.mime?.define) {
@@ -120,10 +123,10 @@ async function initMongoDB() {
     isMongoConnected = true;
     console.log('[Database] Successfully connected to MongoDB cluster.');
 
-    // Seed initial collections if empty
+    // Seed demo records if empty, but never into a production database
     const studentsCol = mongoDb.collection('students');
     const count = await studentsCol.countDocuments();
-    if (count === 0) {
+    if (count === 0 && process.env.NODE_ENV !== 'production') {
       await studentsCol.insertMany(INITIAL_STUDENTS as any);
       await mongoDb.collection('fees').insertMany(INITIAL_PAYMENTS as any);
       await mongoDb.collection('grades').insertMany(INITIAL_GRADES as any);
@@ -168,6 +171,9 @@ function verifyPassword(password: string, stored: string): boolean {
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(derived, 'hex'));
 }
+
+// Compared against when the email is unknown, so both cases take the same time
+const DUMMY_PASSWORD_HASH = hashPassword(crypto.randomBytes(32).toString('hex'));
 
 // ----- Staff user accounts store (seeded on startup) -----
 interface StaffAccount {
@@ -222,7 +228,7 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 5;
 
 function clientKey(req: Request): string {
-  return req.socket.remoteAddress || 'unknown';
+  return req.ip || 'unknown';
 }
 
 function isLoginBlocked(key: string): boolean {
@@ -308,8 +314,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
   // ✅ TIMING ATTACK FIX: Always call verifyPassword, even if account doesn't exist
   // Use a dummy hash to ensure consistent timing (prevents email enumeration via response time)
-  const dummyHash = crypto.scryptSync('dummy', 'salt', 64).toString('hex') + ':' + crypto.randomBytes(32).toString('hex');
-  const passwordOk = verifyPassword(password, account?.passwordHash || dummyHash);
+  const passwordOk = verifyPassword(password, account?.passwordHash || DUMMY_PASSWORD_HASH);
   
   if (!account || !passwordOk) {
     recordLoginFailure(key);
@@ -468,7 +473,7 @@ app.delete('/api/students/:id', requireAuth, (req: Request, res: Response) => {
 });
 
 // Fees Management
-app.get('/api/fees/payments', (req: Request, res: Response) => {
+app.get('/api/fees/payments', requireAuth, (req: Request, res: Response) => {
   const { startDate, endDate, grade, paymentMethod, search } = req.query;
   let results = [...paymentsStore];
 
@@ -497,7 +502,7 @@ app.get('/api/fees/payments', (req: Request, res: Response) => {
   res.json(results);
 });
 
-app.get('/api/fees/summary', (req: Request, res: Response) => {
+app.get('/api/fees/summary', requireAuth, (req: Request, res: Response) => {
   const totalBilled = studentsStore.reduce((acc, s) => acc + s.totalFeesBilled, 0);
   const totalCollected = studentsStore.reduce((acc, s) => acc + s.totalFeesPaid, 0);
   const totalOutstanding = totalBilled - totalCollected;
@@ -584,7 +589,7 @@ app.delete('/api/fees/payments/:id', requireAuth, (req: Request, res: Response) 
   res.json({ message: 'Payment removed', updatedStudent: student || null });
 });
 
-app.get('/api/fees/statement/:studentId', (req: Request, res: Response) => {
+app.get('/api/fees/statement/:studentId', requireAuth, (req: Request, res: Response) => {
   const { studentId } = req.params;
   const student = studentsStore.find(
     s => s.id === studentId || s.admissionNumber.toLowerCase() === studentId.toLowerCase()
@@ -616,7 +621,7 @@ app.get('/api/fees/statement/:studentId', (req: Request, res: Response) => {
 });
 
 // Grades & Performance
-app.get('/api/grades', (req: Request, res: Response) => {
+app.get('/api/grades', requireAuth, (req: Request, res: Response) => {
   const { grade, subject, term } = req.query;
   let results = [...gradesStore];
 
@@ -707,7 +712,7 @@ app.delete('/api/grades/:id', requireAuth, (req: Request, res: Response) => {
 });
 
 // Timetable Scheduling
-app.get('/api/timetable', (req: Request, res: Response) => {
+app.get('/api/timetable', requireAuth, (req: Request, res: Response) => {
   const { grade, teacherId } = req.query;
   let result = [...timetableStore];
 
@@ -1021,6 +1026,12 @@ async function startServer() {
     !fs.existsSync(path.join(process.cwd(), 'src', 'main.tsx')) ||
     process.env.SERVE_DIST === 'true';
 
+  // Never fall back to the Vite dev server in production: it exposes source and server files.
+  if (isProduction && !distPath) {
+    console.error('[St Andrews Kindergarten Server] No production build found. Run "npm run build" first.');
+    process.exit(1);
+  }
+
   if (isProduction && distPath) {
     console.log(`[St Andrews Kindergarten Server] Serving compiled production build from: ${distPath}`);
     app.use(express.static(distPath, {
@@ -1044,6 +1055,7 @@ async function startServer() {
   } else {
     try {
       console.log('[St Andrews Kindergarten Server] Mounting Vite dev middleware...');
+      const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
         root: process.cwd(),
         server: {
@@ -1073,7 +1085,7 @@ async function startServer() {
     }
   }
 
-  httpServer = app.listen(PORT, '0.0.0.0', () => {
+  httpServer = app.listen(PORT, HOST, () => {
     console.log(`[St Andrews Kindergarten Server] Running at http://localhost:${PORT}`);
   });
 
@@ -1086,7 +1098,7 @@ async function startServer() {
             httpServer.close();
           } catch (_) {}
         }
-        httpServer = app.listen(PORT, '0.0.0.0', () => {
+        httpServer = app.listen(PORT, HOST, () => {
           console.log(`[St Andrews Kindergarten Server] Successfully bound at http://localhost:${PORT}`);
         });
       }, 500);
